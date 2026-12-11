@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>AIC 仿真赛 · 赛场速查卡</title>
+<style>
+  @page { size: A4; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 10mm 12mm;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 9.5pt; line-height: 1.5; color: #111; background: #fff;
+  }
+  h1 { font-size: 15pt; margin: 0 0 2mm; letter-spacing: 1px; }
+  .sub { font-size: 8pt; color: #666; margin-bottom: 5mm; }
+  h2 {
+    font-size: 10.5pt; margin: 5mm 0 2mm; padding-left: 2.5mm;
+    border-left: 3px solid #111;
+  }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 2mm; }
+  th, td { border: 0.5pt solid #999; padding: 1.2mm 1.8mm; text-align: left; vertical-align: top; }
+  th { background: #f0f0f0; font-weight: 600; }
+  td.num { text-align: center; white-space: nowrap; }
+  .cols { display: flex; gap: 6mm; }
+  .cols > div { flex: 1; min-width: 0; }
+  ul { margin: 1mm 0 2mm; padding-left: 4.5mm; }
+  li { margin-bottom: 0.8mm; }
+  .hot { font-weight: 700; }
+  .box { border: 0.8pt solid #111; padding: 2mm 2.5mm; margin: 2mm 0; }
+  .box .t { font-weight: 700; display: block; margin-bottom: 1mm; }
+  .fill { border-bottom: 1px dotted #999; display: inline-block; min-width: 18mm; }
+  footer { margin-top: 5mm; font-size: 7.5pt; color: #777; border-top: 0.5pt solid #ccc; padding-top: 2mm; }
+  @media print { body { padding: 0; } }
+</style>
+</head>
+<body>
+
+<h1>AIC 仿真赛 · 赛场速查卡</h1>
+<div class="sub">依据《AIC·智能驾驶感知与决策仿真专项赛竞赛规则》整理 · 页码为原 PDF 页序</div>
+
+<h2>一、限速与扣分红线</h2>
+<table>
+  <tr><th style="width:38%">场景类别</th><th class="num" style="width:18%">限速</th><th class="num" style="width:22%">超速扣</th><th>其他通用扣分</th></tr>
+  <tr><td>场景元素题 / 连续场景</td><td class="num">60 km/h</td><td class="num">-10 / 题</td><td>压线 10 或 20（单实线、双黄实线、道路边沿线分开各扣一次）</td></tr>
+  <tr><td>多模态交通指令</td><td class="num hot">30 km/h</td><td class="num hot">-50</td><td>加速度超 5 扣 50；碰撞扣 100</td></tr>
+  <tr><td>厂仓物流</td><td class="num hot">30 km/h</td><td class="num">-50</td><td>压黄实线 0.2s 扣 50/次；撞移设施扣 50</td></tr>
+</table>
+<div class="box">
+  <span class="t">加速度是加分项，不是限制</span>
+  |a| ≤ 5 m/s² → 每个场景元素 <span class="hot">+10 分</span>。把刹车指令上限压到 0.6 左右，留噪声余量。
+</div>
+
+<h2>二、27 道元素题的限时规律</h2>
+<table>
+  <tr><th style="width:26%">满分</th><th class="num" style="width:20%">限时</th><th>题号</th></tr>
+  <tr><td>100 分</td><td class="num">100 s</td><td>01 直行、02 停止、03 跟随、04 紧急停止、05 直角转弯、06 U 型弯、07 连续转弯、08 环形转弯</td></tr>
+  <tr><td>100 分</td><td class="num">200 s</td><td>09 限速行驶、10 匝道、11 变道、12 辅路、13 环岛、26 汇入、27 切出</td></tr>
+  <tr><td>200 分</td><td class="num">200 s</td><td>15 复杂超车、16 上下坡驻车、17 丁字路口、18 十字路口、19 无保护左转、20 行人右转、21–24 泊车、25 绿灯禁行</td></tr>
+  <tr><td>100 分</td><td class="num">200 s</td><td>14 左侧超车</td></tr>
+</table>
+<div class="sub" style="margin:0 0 2mm">合计 3300 分。超时 = 任务失败计 0 分，没有部分分。</div>
+
+<div class="cols">
+<div>
+  <h2>三、停车类任务</h2>
+  <ul>
+    <li>速度、加速度均为 0，<span class="hot">保持 5 秒</span></li>
+    <li>位置容差 <span class="hot">0.2 m</span>，超出才扣分</li>
+    <li>扣分：100 分题 <code>10×max(e-0.2,0)</code>，200 分题 <code>20×max(e-0.2,0)</code></li>
+    <li>泊车必须停进车位，压车位线也算压线</li>
+  </ul>
+
+  <h2>四、红绿灯</h2>
+  <ul>
+    <li>车头距停止线 <span class="hot">10 m</span> 进入检测区</li>
+    <li>必须停在距停止线 <span class="hot">0–3 m</span>，否则扣 20</li>
+    <li>闯红灯扣 <code>5×v</code>（按触发瞬间速度）</li>
+    <li>绿灯驶入但阻塞路口扣 <code>20×v</code>（2.25 绿灯禁行）</li>
+    <li>碰行人 = <span class="hot">直接 0 分</span>，不是扣分</li>
+  </ul>
+</div>
+<div>
+  <h2>五、连续场景：重开 优先于 跳关</h2>
+  <table>
+    <tr><th style="width:24%">操作</th><th>后果</th></tr>
+    <tr><td>重开</td><td>该元素得分重置并重记，<span class="hot">整体计时不停</span></td></tr>
+    <tr><td>跳关</td><td>该元素 0 分，<span class="hot">整个场景再无时间附加分</span></td></tr>
+    <tr><td>超时</td><td>自动重开该元素</td></tr>
+  </table>
+  <div class="sub" style="margin:1mm 0 2mm">基准用时：180 / 210 / 285 / 480 / 810 s（场景 1–5）</div>
+
+  <h2>六、物流：先拿这三项</h2>
+  <ul>
+    <li><span class="hot">必经点 300 分，无前置条件</span>，每局仅一次</li>
+    <li>信号 A→B→C 共 240 分，任一车提交均有效</li>
+    <li>扫描 160 分，需三信号齐备 + 进入路障 10 m</li>
+    <li>时限 600 s，未完成则时间分记 0</li>
+  </ul>
+  <div class="box">
+    <span class="t">直接归零（比扣分严重）</span>
+    进封闭道路 / 未授权进 6 m 互斥区 / 越界超 1 m 且持续 1 s / 撞倒围挡后继续通行
+  </div>
+</div>
+</div>
+
+<h2>七、我的参数（赛前手填，比赛时直接抄）</h2>
+<table>
+  <tr>
+    <td style="width:25%">轴距 <span class="fill">&nbsp;</span> m</td>
+    <td style="width:25%">转向比 <span class="fill">&nbsp;</span></td>
+    <td style="width:25%">最小转弯半径 <span class="fill">&nbsp;</span> m</td>
+    <td>前视距离 <span class="fill">&nbsp;</span> m</td>
+  </tr>
+  <tr>
+    <td>加速度上限 <span class="fill">&nbsp;</span> m/s²</td>
+    <td>停车误差 <span class="fill">&nbsp;</span> m</td>
+    <td>单帧耗时 <span class="fill">&nbsp;</span> ms</td>
+    <td>重开 API <span class="fill">&nbsp;</span></td>
+  </tr>
+</table>
+
+<footer>
+  速查卡 v1 · 内容以赛题包与平台实际结算为准 · 生成自 docs/02-评分规则拆解.md
+</footer>
+
+</body>
+</html>
