@@ -1,0 +1,47 @@
+# ---- 大体积素材，不进 Git（GitHub 单文件上限 100MB）----
+校赛材料/
+*.zip
+*.7z
+*.rar
+*.exe
+*.msi
+
+# ---- 演示文档：二进制大文件，Git 无法有效对比版本 ----
+*.pptx
+*.ppt
+*.docx
+*.doc
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ---- 模型权重与数据集（放网盘或 Git LFS，不要直接提交）----
+*.pt
+*.pth
+*.onnx
+*.pkl
+*.h5
+*.ckpt
+weights/
+datasets/
+runs/
+logs/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- 本地临时文件 ----
+*.log
+*.tmp
+~$*
