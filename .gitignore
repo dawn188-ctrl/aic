@@ -41,6 +41,9 @@ logs/
 Thumbs.db
 desktop.ini
 
+# ---- 工具本地数据（含记忆、缓存，不入库）----
+.workbuddy/
+
 # ---- 本地临时文件 ----
 *.log
 *.tmp
