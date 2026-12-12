@@ -1,0 +1,4 @@
+metacar==0.4.0
+numpy==2.2.6
+opencv-python==5.1.0.95
+pydantic==2.14.4
