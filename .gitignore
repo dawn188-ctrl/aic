@@ -48,3 +48,7 @@ desktop.ini
 *.log
 *.tmp
 ~$*
+# ---- 套二 VLA 本地环境与轻量 ONNX 推理权重白名单 ----
+.venv312/
+!official_project/models/vla_det.onnx
+!official_project/models/yolox_nano.onnx

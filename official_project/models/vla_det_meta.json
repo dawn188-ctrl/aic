@@ -1,0 +1,16 @@
+{
+  "model": "yolo11n",
+  "imgsz": 640,
+  "input_name": "images",
+  "output_shape": [
+    1,
+    8,
+    8400
+  ],
+  "classes": [
+    "vehicle",
+    "tricycle",
+    "sticker_plate",
+    "sign_board"
+  ]
+}
