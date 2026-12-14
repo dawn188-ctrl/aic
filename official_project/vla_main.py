@@ -23,8 +23,9 @@ from vla_vision import AsyncVisionWorker
 
 # ==================== VLA 控车核心可调参数（集中管理） ====================
 # 1) 1 挡低速平顺起步与限幅（严格对齐套一 main.py 2140 分已验证的破冰/接油/限幅架构）
-V_CRUISE_MAX = 4.45           # 直道巡航上限 (m/s，1 挡极速 4.78 m/s，稳低于 30 km/h = 8.33 m/s)
-V_TURN_MIN = 1.35             # 满舵最低过弯车速 (m/s)
+V_CRUISE_MAX = 4.45           # 1 挡直道巡航上限 (m/s，1 挡极速 4.78 m/s，巡检类场景守 1 挡稳态)
+V_TEXT_HIGH_MAX = 7.50        # 文本导航 2 挡直道巡航上限 (m/s，27.0 km/h，距 30 km/h 红线留足 3.0 km/h 余量)
+V_TURN_MIN = 1.65             # 满舵最低过弯车速 (m/s，1.65²/3.6=0.756 < 0.78 守住侧滑包络)
 V_ALIGN_MAX = 1.75            # 泊入空车位/末段对准车速上限 (m/s)
 V_REVERSE = 1.15              # 脱困/微调倒车目标速 (m/s)
 
@@ -34,6 +35,16 @@ STATIC_RAMP_RATE = 0.0019     # 静摩擦蓄力斜率 (/s，减小破冰点前�
 BREAKAWAY_CUT_SEC = 0.34      # 破冰卸力上限时长 (s，按 scene_thr_scale 在 0.22~0.34s 线性插值)
 ROLLING_RESUME_THR = 0.0052   # 破冰卸力后接油记忆上限（严禁清零 self.throttle，防滑停死循环）
 STAGE1_MAX_THR = 0.019        # 1 挡油门上限（对齐 main.py）
+STAGE2_MAX_THR = 0.14         # 2 挡巡航油门上限（仅 allow_high_gear=True 启用，对齐 main.py 2140 分标定）
+THR_RATE_STAGE2 = 0.064       # 2 挡推油斜率 (/s)
+STAGE2_ACC_SOFT = 2.55        # 2 挡中高速加速软限幅 (m/s²)
+STAGE2_ACC_CUT = 3.50         # 2 挡中高速单帧加速软降门槛 (m/s²)
+UPSHIFT_TRIGGER_THR = 0.805   # 1->2 黄金脉冲触发油门（对齐 main.py）
+UPSHIFT_HOLD_SEC = 0.042      # 脉冲按住时长 (s，适配 ~14-15 Hz 主循环确保完整发出脉冲帧)
+UPSHIFT_WAIT_THR = 0.018      # 提前松油等待 2 挡结合微油门
+UPSHIFT_WAIT_SEC = 0.48       # 等待 2 挡结合观察时长 (s)
+SHIFT_CUT_SEC = 0.25          # 2 挡咬合后卸力时长 (s)
+POST_SHIFT_RESUME_THR = 0.030 # 2 挡卸力结束接油值
 LAUNCH_ACC_SOFT = 1.55        # 低速加速软限幅 (m/s²)
 LAUNCH_ACC_CUT = 1.95         # 低速单帧加速软降门槛 (m/s²，平滑降油不做阶跃脉冲)
 CRUISE_ACC_SOFT = 2.05        # 巡航加速软限幅 (m/s²)
@@ -345,7 +356,7 @@ def build_rounded_rect_loop(
     """生成位于区域内缩边界上的光滑圆角矩形闭合跑道（逆时针 CCW，曲率处处满足最小转弯半径）。"""
     hx = max(4.0, rect.hl - inset_x)
     hy = max(4.0, rect.hw - inset_y)
-    rc = max(1.0, min(corner_r, 0.45 * hx, 0.45 * hy))
+    rc = max(1.0, min(corner_r, 0.62 * hx, 0.62 * hy))
     ix, iy = hx - rc, hy - rc
     # 4 个圆角弧心与起止角 (CCW：右下→右上→左上→左下)
     corners = (
@@ -383,7 +394,7 @@ def append_smooth_centerline(
         return list(loop_pts)
     hx = max(4.0, rect.hl - inset_x)
     hy = max(4.0, rect.hw - inset_y)
-    rc = max(1.0, min(corner_r, 0.45 * hx, 0.45 * hy))
+    rc = max(1.0, min(corner_r, 0.62 * hx, 0.62 * hy))
     c, s = math.cos(rect.yaw), math.sin(rect.yaw)
 
     def to_local(pt: tuple[float, float]) -> tuple[float, float]:
@@ -452,6 +463,9 @@ class VLAChassis:
         self.peak_raw_acc = 0.0
         self.pos_hist: deque[tuple[float, float, float]] = deque(maxlen=20)
         self.pos_speed = 0.0
+        self.vel_y = 0.0
+        self.lat_speed = 0.0
+        self.peak_lat_speed = 0.0
 
         self.throttle = 0.0
         self.brake = 0.0
@@ -477,6 +491,15 @@ class VLAChassis:
         self.gear_wait_sec = 0.0
         self.still_sec = 0.0
         self.frame_idx = 0
+        # 2 挡高速状态机（仅 allow_high_gear=True 的文本导航启用，巡检类场景全程保持关闭零影响）
+        self.high_gear_enabled = False
+        self.in_high_gear = False
+        self.high_gear_wall_sec = 0.0
+        self.upshift_phase = "IDLE"
+        self.upshift_timer = 0.0
+        self.upshift_retries = 0
+        self.at_1st_top_sec = 0.0
+        self.relaunch_armed = False
 
     def update_kinematics(self, msg: SimCarMsg) -> tuple[float, float, float, float, float, float]:
         """更新真实 dt、加速度估计与位姿，返回 (x, y, yaw, speed, dt, now_t)。"""
@@ -485,6 +508,11 @@ class VLAChassis:
         yaw = wrap_pi(-math.radians(float(pg.ori_z)))
         speed = float(msg.main_vehicle.speed)
         now_t = float(msg.scene_status.used_time)
+        vy_raw = float(getattr(pg, "vel_y", 0.0) or 0.0)
+        self.vel_y = vy_raw
+        self.lat_speed = abs(vy_raw)
+        if self.lat_speed > self.peak_lat_speed:
+            self.peak_lat_speed = self.lat_speed
 
         if self.last_t is None or now_t < self.last_t - 0.5:
             dt = 0.033
@@ -515,7 +543,7 @@ class VLAChassis:
             if dt_w >= 0.18:
                 self.pos_speed = math.hypot(x - self.pos_hist[0][1], y - self.pos_hist[0][2]) / dt_w
 
-        if abs(speed) < 0.06 and self.pos_speed < 0.05:
+        if abs(speed) < 0.06 and self.pos_speed < 0.05 and self.lat_speed < 0.15:
             self.still_sec += dt
         else:
             self.still_sec = 0.0
@@ -530,20 +558,48 @@ class VLAChassis:
             self.acc_hold_timer = 0.0
             self.flat_stall_sec = 0.0
             self.flat_boost = 0.0
+            self.in_high_gear = False
+            self.high_gear_wall_sec = 0.0
+            self.upshift_phase = "IDLE"
+            self.upshift_timer = 0.0
+            self.at_1st_top_sec = 0.0
+            self.relaunch_armed = False
 
         # 破冰与 AUTO_CALIB：前进挡复用 main.py 卸力接油；倒挡对齐 parking.py 不断油防反复失速
         abs_v = abs(speed)
         is_rev_gear = cur_gear == GearMode.REVERSE
-        if self.broke_static and abs_v < 0.015 and self.still_sec >= 0.40:
+        if self.high_gear_enabled and cur_gear == GearMode.DRIVE:
+            # 2 挡停稳后重起步柔和破冰并自动辨识仿真端是否退回 1 挡（对齐 main.py L233-244）
+            if self.in_high_gear and abs_v < 0.03 and self.brake >= 0.02:
+                self.relaunch_armed = True
+            if self.in_high_gear and self.relaunch_armed and speed >= 0.025 and self.throttle > 0.001:
+                self.relaunch_armed = False
+                self.cut_timer = 0.24
+                if self.throttle <= 0.0135:
+                    self.in_high_gear = False
+                    self.broke_static = True
+                    self.throttle = min(ROLLING_RESUME_THR, max(0.0020, self.throttle * 0.45))
+                    logger.info("VLA_RELAUNCH_DOWNSHIFT_1ST thr=%.4f", self.throttle)
+                else:
+                    self.throttle *= 0.55
+
+        if (not self.in_high_gear) and self.broke_static and abs_v < 0.015 and self.still_sec >= 0.40:
             self.broke_static = False
             self.flat_stall_sec = 0.0
-        if not self.broke_static and abs_v >= 0.020 and self.throttle >= 0.0032 and self.brake <= 0.001:
+        if (not self.in_high_gear) and (not self.broke_static) and abs_v >= 0.020 and self.throttle >= 0.0032 and self.brake <= 0.001:
             if self.frame_idx >= 5 and (abs_v >= 0.030 or self.pos_speed >= 0.015):
                 self.broke_static = True
                 break_thr = max(0.002, self.throttle)
                 if is_rev_gear:
                     self.rev_break_thr = max(self.rev_break_thr, break_thr)
                     self.throttle = min(break_thr, max(0.0046, self.rev_break_thr * 0.86))
+                elif self.high_gear_enabled and break_thr > 0.018:
+                    # 升挡中途刹停但实车仍驻留 2 挡：高油门破冰时自动切回 2 挡防二次爆冲
+                    self.in_high_gear = True
+                    self.upshift_phase = "IDLE"
+                    self.cut_timer = 0.22
+                    self.throttle = max(0.014, break_thr * 0.60)
+                    logger.info("VLA_BREAKAWAY_DETECT_2ND break_thr=%.4f", break_thr)
                 else:
                     if not self.break_calibrated and break_thr >= 0.0038:
                         self.break_calibrated = True
@@ -560,6 +616,47 @@ class VLAChassis:
                     resume_cap = lerp(abs(self.steer), 0.40, 0.90, ROLLING_RESUME_THR, 0.0068)
                     self.throttle = min(resume_cap, max(0.0020, break_thr * resume_ratio))
 
+        # 1->2 挡咬合与回落判定（仅 allow_high_gear 激活的文本导航执行，对齐 main.py L273-309）
+        if self.high_gear_enabled and cur_gear == GearMode.DRIVE:
+            if not self.in_high_gear:
+                caught_ramp = self.upshift_phase == "RAMP" and (
+                    (self.throttle >= 0.72 and speed >= 5.15)
+                    or (self.throttle >= 0.15 and speed >= 5.02)
+                )
+                caught_wait = self.upshift_phase == "WAIT" and (
+                    speed >= 5.15
+                    or (self.upshift_timer >= 0.20 and (speed >= 4.95 or (speed >= 4.86 and self.raw_acc > 0.8)))
+                )
+                caught_probe = self.upshift_phase == "PROBE" and speed >= 4.95
+                if speed >= 5.60 or caught_ramp or caught_wait or caught_probe:
+                    from_phase = self.upshift_phase
+                    self.in_high_gear = True
+                    self.high_gear_wall_sec = 0.0
+                    self.upshift_timer = 0.0
+                    self.upshift_retries = 0
+                    self.upshift_phase = "IDLE"
+                    if from_phase == "PROBE" and self.raw_acc < 2.0:
+                        self.throttle = max(POST_SHIFT_RESUME_THR, self.throttle)
+                    else:
+                        self.cut_timer = SHIFT_CUT_SEC
+                        self.throttle = POST_SHIFT_RESUME_THR
+                    logger.info("VLA_UPSHIFT_LOCKED v=%.2f raw_a=%+.2f from=%s", speed, self.raw_acc, from_phase)
+            elif 4.70 <= speed <= 4.92 and self.throttle >= 0.07 and self.meas_acc <= 0.10:
+                self.high_gear_wall_sec += dt
+                if self.high_gear_wall_sec >= 0.40:
+                    self.in_high_gear = False
+                    self.high_gear_wall_sec = 0.0
+                    self.upshift_timer = 0.0
+                    self.upshift_phase = "IDLE"
+                    logger.info("VLA_HIGH_GEAR_WALL_FALLBACK v=%.2f", speed)
+            else:
+                self.high_gear_wall_sec = 0.0
+
+            if (not self.in_high_gear) and 4.65 <= speed <= 5.05 and self.raw_acc <= 0.25:
+                self.at_1st_top_sec += dt
+            elif speed < 4.40:
+                self.at_1st_top_sec = 0.0
+
         self.cut_timer = max(0.0, self.cut_timer - dt)
         self.acc_cut_timer = max(0.0, self.acc_cut_timer - dt)
         self.acc_hold_timer = max(0.0, self.acc_hold_timer - dt)
@@ -571,6 +668,15 @@ class VLAChassis:
         if self.evade_lock_timer <= 0.0:
             self.evade_side_lock = 0
         return x, y, yaw, speed, dt, now_t
+
+    def is_being_pushed(self, speed: float | None = None) -> bool:
+        """零延迟外部侧撞/顶推判据：融合车体系瞬时横向速度 |pose_gnss.vel_y| 与世界位姿差速。"""
+        abs_v = abs(self.last_speed if speed is None else speed)
+        return (
+            (self.pos_speed - abs_v) >= 1.20
+            or (self.lat_speed >= 0.85 and abs_v < 2.2)
+            or self.lat_speed >= 1.35
+        )
 
     def _steer_limit_for_speed(self, abs_v: float) -> float:
         """基于侧向加速度包络限制高速最大舵角，彻底消除 v>2.2m/s 满舵搓胎急减。"""
@@ -595,6 +701,8 @@ class VLAChassis:
         self.stop_active = False
         self.flat_stall_sec = 0.0
         self.flat_boost = 0.0
+        self.upshift_phase = "IDLE"
+        self.upshift_timer = 0.0
         abs_v = abs(self.last_speed)
         if abs_v > 0.35:
             _, brk = self._step_brake_move(abs_v, 0.0, dt)
@@ -619,6 +727,8 @@ class VLAChassis:
         self.stop_active = False
         self.flat_stall_sec = 0.0
         self.flat_boost = 0.0
+        self.upshift_phase = "IDLE"
+        self.upshift_timer = 0.0
         if msg.main_vehicle.gear == GearMode.PARKING:
             self.brake = 1.0
             return VehicleControl(gear=GearMode.PARKING, throttle=0.0, brake=1.0, steering=0.0)
@@ -643,7 +753,9 @@ class VLAChassis:
 
         brk_scale = lerp(self.scene_thr_scale, 0.48, 0.95, 0.55, 1.0)
         brk_cap = BRAKE_MAX_MOVE * brk_scale
-        # 低速末端 (v<0.55) 刹车上限平滑收口至驻停值 0.022，消除 v=0.20 顶着 0.040 一帧刹死 -5.91 m/s²
+        # 高速段 (v>4.5) 限制刹车上限防单帧重刹触碰 -5 m/s²；低速末端 (v<0.55) 平滑收口至驻停值 0.022
+        if abs_v > 4.5:
+            brk_cap = min(brk_cap, lerp(abs_v, 4.5, 7.5, brk_cap, 0.046))
         if abs_v < 0.55:
             brk_cap = min(brk_cap, lerp(abs_v, 0.18, 0.55, BRAKE_HOLD_FLAT, brk_cap))
         if a_req is not None:
@@ -674,16 +786,21 @@ class VLAChassis:
         dt: float,
         stop_dist: float | None = None,
         is_rev: bool = False,
+        allow_high_gear: bool = False,
     ) -> tuple[float, float]:
-        """平地 1 挡/倒挡统一纵向闭环（signed_speed 沿期望行驶方向为正）。"""
+        """平地 1 挡/2 挡（硬开关隔离）/倒挡统一纵向闭环（signed_speed 沿期望行驶方向为正）。"""
         v_dir = (-signed_speed) if is_rev else signed_speed
         v_pos = max(0.0, v_dir)
         s_gain = self.scene_thr_scale
+        if allow_high_gear and (not is_rev):
+            self.high_gear_enabled = True
 
         # 1) 闭环定点刹停
         if stop_dist is not None:
             if stop_dist <= 0.12 or (stop_dist <= 0.24 and v_pos <= 0.20):
                 self.stop_active = True
+                self.upshift_phase = "IDLE"
+                self.upshift_timer = 0.0
                 if v_pos <= 0.18:
                     self.throttle = 0.0
                     self.brake = BRAKE_HOLD_FLAT
@@ -696,17 +813,23 @@ class VLAChassis:
                 self.stop_active = False
                 self.brake = 0.0
             if self.stop_active:
+                self.upshift_phase = "IDLE"
+                self.upshift_timer = 0.0
                 if self.throttle > 0.003:
                     self.throttle = max(0.0, self.throttle - 1.2 * dt)
                     return self.throttle, 0.0
                 return self._step_brake_move(v_pos, 0.0, dt, a_req=a_kin)
 
         if target_v <= 0.05:
+            self.upshift_phase = "IDLE"
+            self.upshift_timer = 0.0
             return self._step_brake_move(v_pos, 0.0, dt)
 
         # 2) 超速温和减速
         err = target_v - v_pos
         if err < -0.25:
+            self.upshift_phase = "IDLE"
+            self.upshift_timer = 0.0
             self.throttle = max(0.0, self.throttle - 0.8 * dt)
             if self.throttle > 0.003:
                 return self.throttle, 0.0
@@ -723,13 +846,98 @@ class VLAChassis:
             # 严格对齐 main.py L1628：卸力期仅输出 (0,0)，绝不覆盖 self.throttle 接油记忆！
             return 0.0, 0.0
 
+        # 3b) 1->2 黄金脉冲升挡状态机（严格隔离：仅 allow_high_gear=True 且长直道无近停点时触发，对齐 main.py L1656-1691）
+        if self.high_gear_enabled and (not is_rev):
+            if self.upshift_phase == "COOLDOWN":
+                self.upshift_timer += dt
+                if self.upshift_timer >= 2.0:
+                    self.upshift_phase, self.upshift_timer = "IDLE", 0.0
+            shift_safe = (
+                allow_high_gear
+                and (not self.in_high_gear)
+                and abs(self.steer) <= 0.16
+                and target_v >= 5.5
+                and (stop_dist is None or stop_dist > 26.0)
+            )
+            if shift_safe and self.upshift_phase == "IDLE" and self.at_1st_top_sec >= 0.06:
+                self.upshift_phase, self.upshift_timer = "RAMP", 0.0
+                logger.info("VLA_UPSHIFT_START v=%.2f tgt=%.2f str=%+.2f", v_pos, target_v, self.steer)
+            if self.upshift_phase in ("RAMP", "HOLD", "WAIT", "PROBE"):
+                if (not allow_high_gear) or abs(self.steer) > 0.22 or target_v < 5.0 or (stop_dist is not None and stop_dist <= 22.0):
+                    self.upshift_phase, self.upshift_timer = "IDLE", 0.0
+                    self.throttle = min(self.throttle, STAGE1_MAX_THR)
+                elif self.upshift_phase == "RAMP":
+                    self.throttle = min(UPSHIFT_TRIGGER_THR, self.throttle + 3.0 * dt)
+                    if self.throttle >= UPSHIFT_TRIGGER_THR - 1e-4:
+                        self.throttle, self.upshift_phase, self.upshift_timer = UPSHIFT_TRIGGER_THR, "HOLD", 0.0
+                    return self.throttle, 0.0
+                elif self.upshift_phase == "HOLD":
+                    self.upshift_timer += dt
+                    hold_t = min(0.11, UPSHIFT_HOLD_SEC + 0.030 * min(self.upshift_retries, 2))
+                    if self.upshift_timer >= hold_t:
+                        self.upshift_phase, self.upshift_timer, self.throttle = "WAIT", 0.0, UPSHIFT_WAIT_THR
+                    else:
+                        self.throttle = UPSHIFT_TRIGGER_THR
+                    return self.throttle, 0.0
+                else:
+                    self.upshift_timer += dt
+                    if self.upshift_phase == "WAIT":
+                        self.throttle = UPSHIFT_WAIT_THR
+                        if self.upshift_timer >= UPSHIFT_WAIT_SEC:
+                            self.upshift_phase, self.upshift_timer, self.throttle = "PROBE", 0.0, max(STAGE1_MAX_THR, UPSHIFT_WAIT_THR)
+                    else:
+                        if self.upshift_timer >= 1.0:
+                            self.upshift_retries += 1
+                            self.upshift_phase, self.upshift_timer, self.throttle = "COOLDOWN", 0.0, STAGE1_MAX_THR
+                            logger.info("VLA_UPSHIFT_RETRY #%d v=%.2f", self.upshift_retries, v_pos)
+                            return self.throttle, 0.0
+                        self.throttle = min(0.045 if v_pos >= 4.75 else STAGE1_MAX_THR, self.throttle + THR_RATE_STAGE2 * dt)
+                    return (0.0, 0.0) if self.raw_acc > STAGE2_ACC_CUT else (self.throttle, 0.0)
+
         # 带方向加速度估计（倒车时速度更负代表加速）
         dir_acc = (-self.meas_acc) if is_rev else self.meas_acc
         dir_raw = (-self.raw_acc) if is_rev else self.raw_acc
         floor_1st = lerp(s_gain, 0.50, 0.90, 0.0024, 0.0050)
+        launch_soft = lerp(s_gain, 0.50, 0.90, LAUNCH_ACC_SOFT, 1.80)
+        launch_cut = lerp(s_gain, 0.50, 0.90, LAUNCH_ACC_CUT, 2.20) if not is_rev else lerp(s_gain, 0.50, 0.90, 2.05, 2.60)
+
+        # 4a) 2 挡高速巡航与低速重起步闭环（仅 in_high_gear=True 且前进挡进入，对齐 main.py L1787-1845）
+        if self.in_high_gear and (not is_rev):
+            relaunch_low = v_pos < 1.8
+            s2_top = lerp(s_gain, 0.50, 0.90, 0.095, STAGE2_MAX_THR)
+            max_thr2 = lerp(v_pos, 4.8, 7.2, min(0.095, s2_top), s2_top)
+            if self.throttle > max_thr2:
+                self.throttle = max(max_thr2, self.throttle - 0.60 * dt)
+            des_thr = min(max_thr2, 0.032 + max(0.0, err) * 0.036)
+            if self.relaunch_armed and v_pos < 0.03:
+                self.throttle = max(self.throttle, STATIC_START_THR)
+                rate_up = 0.009 if self.throttle < 0.014 else 0.025
+            elif relaunch_low:
+                rate_up = 0.018
+            else:
+                rate_up = THR_RATE_STAGE2
+            soft_lim = launch_soft if relaunch_low else STAGE2_ACC_SOFT
+            trim_floor = (0.004 * s_gain) if relaunch_low else POST_SHIFT_RESUME_THR
+            trim_rate = (0.0045 * s_gain) if relaunch_low else 0.14
+            if dir_acc > soft_lim:
+                self.throttle = max(trim_floor, self.throttle - trim_rate * dt)
+            elif self.acc_hold_timer > 0.0:
+                self.throttle = min(self.throttle, des_thr)
+            elif des_thr > self.throttle:
+                self.throttle = min(des_thr, self.throttle + rate_up * dt)
+            else:
+                self.throttle = max(des_thr, self.throttle - 0.60 * dt)
+            acc_cut = launch_cut if relaunch_low else STAGE2_ACC_CUT
+            if dir_raw > 4.05 and v_pos > 0.08:
+                self.throttle = max(trim_floor, self.throttle * 0.65)
+                self.acc_cut_timer = 0.08
+                return 0.0, 0.0
+            if dir_raw > acc_cut and v_pos > 0.06:
+                self.throttle = max(trim_floor, self.throttle * 0.78)
+                self.acc_hold_timer = 0.12
+            return self.throttle, 0.0
 
         if not self.broke_static:
-            self.flat_stall_sec = 0.0
             if is_rev:
                 start_thr = max(0.0022, self.calib_break_thr * 0.72, self.rev_break_thr * 0.84)
                 des_thr = max(0.0145, self.calib_break_thr * 1.25)
@@ -744,6 +952,16 @@ class VLAChassis:
                 des_thr = STATIC_PEAK_THR
                 rate_up = STATIC_RAMP_RATE
             self.throttle = max(self.throttle, start_thr)
+            if self.high_gear_enabled and (not is_rev) and v_pos <= 0.02 and self.throttle >= STATIC_PEAK_THR - 0.0005:
+                # 若实车停稳后仍滞留 2 挡但软件判为 1 挡，满 1 挡破冰上限试探 0.65s 仍不动则平稳切回 2 挡柔和重起步
+                self.flat_stall_sec += dt
+                if self.flat_stall_sec >= 0.65:
+                    self.in_high_gear = True
+                    self.broke_static = True
+                    self.relaunch_armed = True
+                    self.flat_stall_sec = 0.0
+            else:
+                self.flat_stall_sec = 0.0
         else:
             # 满舵搓胎/倒车滚阻防失速慢积分补偿（直行 |steer|<=0.35 恒为 0，杜绝 0.63 动力组直行抬油弹射 +4.8 m/s²）
             if err > 0.22 and dir_acc < 0.22 and dir_raw < 0.45 and self.acc_hold_timer <= 0.0:
@@ -771,12 +989,13 @@ class VLAChassis:
                     if (abs(self.steer) > 0.50 and v_pos < 2.05 and err > 0.10 and dir_acc < 0.55)
                     else 0.0
                 )
-                # 极低速 (<0.70m/s) 保守压住离合脉冲，起速后平滑抬升油门上限（消除 0->2m/s 爬行 8~10s）
+                # 极低速 (<0.70m/s) 保守压住离合脉冲，起速后按动力组平滑抬升油门上限，支持 14~15 km/h 平顺直道提速且守住 |a|<5 红线
                 if v_pos < 1.85:
                     cap_base = lerp(v_pos, 0.70, 1.85, 0.0086 * s_gain, 0.0132 * s_gain) + self.flat_boost + steer_ff
                 else:
-                    cap_base = lerp(v_pos, 1.85, 2.85, 0.0132 * s_gain, STAGE1_MAX_THR) + self.flat_boost + steer_ff
-                s_mid = lerp(v_pos, 0.80, 2.85, s_gain, 1.0)
+                    hi_thr_cap = lerp(s_gain, 0.50, 0.90, 0.0150, STAGE1_MAX_THR)
+                    cap_base = lerp(v_pos, 1.85, 3.40, 0.0132 * s_gain, hi_thr_cap) + self.flat_boost + steer_ff
+                s_mid = lerp(v_pos, 0.80, 3.60, s_gain, 1.0)
                 base_cmd = (0.0086 + (err * 0.0024 if err >= 0.0 else err * 0.020)) * s_mid
                 des_thr = min(
                     cap_base,
@@ -789,7 +1008,6 @@ class VLAChassis:
                     r_low = max(r_low, 0.0082)
                 rate_up = lerp(v_pos, 1.85, 2.85, r_low, 0.012)
 
-        launch_soft = lerp(s_gain, 0.50, 0.90, LAUNCH_ACC_SOFT, 1.80)
         soft_lim = lerp(v_pos, 1.85, 3.0, launch_soft, CRUISE_ACC_SOFT)
         if dir_acc > soft_lim:
             self.throttle = max(floor_1st, self.throttle - 0.0045 * s_gain * dt)
@@ -802,7 +1020,6 @@ class VLAChassis:
         else:
             self.throttle = max(des_thr, self.throttle - 0.50 * dt)
 
-        launch_cut = lerp(s_gain, 0.50, 0.90, LAUNCH_ACC_CUT, 2.20) if not is_rev else lerp(s_gain, 0.50, 0.90, 2.05, 2.60)
         acc_cut = lerp(v_pos, 1.85, 3.0, launch_cut, CRUISE_ACC_CUT)
         if dir_raw > 3.10 and v_pos > 0.08:
             # 极端突冲紧急短卸力，并压低复油记忆防止二次跳变
@@ -830,6 +1047,7 @@ class VLAChassis:
         tight_align: bool = False,
         v_ext_cap: float | None = None,
         stop_dist_override: float | None = None,
+        allow_high_gear: bool = False,
     ) -> tuple[VehicleControl, float]:
         """纯追踪循迹 + 速度-舵角硬包络 + 弯道/邻近障碍前瞻压速 + 闭环定点刹停，返回 (vc, remaining_dist)。"""
         if not path:
@@ -852,9 +1070,12 @@ class VLAChassis:
                     if lon_rem <= 0.05 and direct_end < 1.8:
                         rem_dist = 0.0
 
-        # 纯追踪前瞻点
+        # 纯追踪前瞻点（2 挡高速段平滑放大前瞻至 9m 防蛇形，低速/巡检保持原 6m）
         abs_v = abs(speed)
-        ld = clamp((2.1 if tight_align else 2.9) + 0.55 * max(0.0, speed), 2.1 if tight_align else 2.8, 6.0)
+        if allow_high_gear and (not tight_align):
+            ld = clamp(2.9 + 0.65 * max(0.0, speed), 2.8, 9.0)
+        else:
+            ld = clamp((2.1 if tight_align else 2.9) + 0.55 * max(0.0, speed), 2.1 if tight_align else 2.8, 6.0)
         tgt_i = near_i
         acc_s = 0.0
         while tgt_i < len(path) - 1 and acc_s < ld:
@@ -877,28 +1098,53 @@ class VLAChassis:
             sin_eff = math.sin(alpha)
         kappa = 2.0 * sin_eff / l_dist
         raw_steer = 0.0 if (stop_at_end and direct_end < 1.2) else self._steer_from_kappa(kappa, is_rev=False)
-        # 车速耦合舵角硬包络：先限舵再降速，杜绝高速猛打满舵引发轮胎侧滑急减
-        max_str = self._steer_limit_for_speed(abs_v)
+        # 车速耦合舵角硬包络：先限舵再降速，2 挡高速 (>5m/s) 进一步收紧至 <=0.16 防高速甩尾
+        if allow_high_gear and abs_v > 5.0:
+            k_cap = STEER_ALAT_ENVELOPE / max(abs_v * abs_v, 1.0)
+            max_str = clamp(math.atan(k_cap * WHEELBASE) / STEER_K_FWD, 0.16, 1.0)
+        else:
+            max_str = self._steer_limit_for_speed(abs_v)
         capped_steer = clamp(raw_steer, -max_str, max_str)
         steer = self._slew_steer(capped_steer, dt, abs_v)
 
-        # 前瞻 12 m 路径曲率限速 + 基于期望舵角需求主动压速
-        k_max = abs(kappa)
-        s_scan = 0.0
-        for i in range(near_i + 1, len(path) - 1):
-            s_scan += math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1])
-            if s_scan > 12.0:
-                break
-            ax, ay = path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]
-            bx, by = path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]
-            la, lb = math.hypot(ax, ay), math.hypot(bx, by)
-            if la > 0.2 and lb > 0.2:
-                dth = abs(wrap_pi(math.atan2(by, bx) - math.atan2(ay, ax)))
-                k_max = max(k_max, dth / max(0.5, 0.5 * (la + lb)))
+        # 弯道曲率前瞻限速：2 挡高速按制动距前瞻 12~28 m 并用物理包络 sqrt(v_c^2 + 2*a*s) 提前平滑减至弯速
+        if allow_high_gear:
+            v_curv = math.sqrt(CURVE_A_LAT_MAX / max(abs(kappa), 1e-4))
+            s_scan_max = max(12.0, 4.5 + (abs_v * abs_v) / 2.4)
+            s_scan = 0.0
+            for i in range(near_i + 1, len(path) - 1):
+                s_scan += math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1])
+                if s_scan > s_scan_max:
+                    break
+                ax, ay = path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]
+                bx, by = path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]
+                la, lb = math.hypot(ax, ay), math.hypot(bx, by)
+                if la > 0.2 and lb > 0.2:
+                    dth = abs(wrap_pi(math.atan2(by, bx) - math.atan2(ay, ax)))
+                    k_i = dth / max(0.5, 0.5 * (la + lb))
+                    if k_i > 0.015:
+                        v_c = math.sqrt(CURVE_A_LAT_MAX / k_i)
+                        v_lim_i = math.sqrt(v_c * v_c + 2.0 * 1.45 * max(0.0, s_scan - 2.5))
+                        if v_lim_i < v_curv:
+                            v_curv = v_lim_i
+        else:
+            k_max = abs(kappa)
+            s_scan = 0.0
+            for i in range(near_i + 1, len(path) - 1):
+                s_scan += math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1])
+                if s_scan > 12.0:
+                    break
+                ax, ay = path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]
+                bx, by = path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]
+                la, lb = math.hypot(ax, ay), math.hypot(bx, by)
+                if la > 0.2 and lb > 0.2:
+                    dth = abs(wrap_pi(math.atan2(by, bx) - math.atan2(ay, ax)))
+                    k_max = max(k_max, dth / max(0.5, 0.5 * (la + lb)))
+            v_curv = math.sqrt(CURVE_A_LAT_MAX / max(k_max, 1e-4))
 
-        v_curv = math.sqrt(CURVE_A_LAT_MAX / max(k_max, 1e-4))
         steer_demand = max(abs(steer), abs(raw_steer))
-        v_steer = max(V_TURN_MIN, V_CRUISE_MAX * (1.0 - 0.68 * steer_demand))
+        v_steer_base = max(V_CRUISE_MAX, v_max) if allow_high_gear else V_CRUISE_MAX
+        v_steer = max(V_TURN_MIN, v_steer_base * (1.0 - 0.68 * steer_demand))
         v_tgt = min(v_max, v_curv, v_steer)
         if abs(alpha) > 0.35:
             v_tgt = min(v_tgt, lerp(abs(alpha), 0.35, 1.10, 2.0, V_TURN_MIN))
@@ -918,7 +1164,7 @@ class VLAChassis:
             eff_stop_dist = stop_dist_override if eff_stop_dist is None else min(eff_stop_dist, stop_dist_override)
 
         thr, brk = self._step_longitudinal(
-            speed, v_tgt, dt, stop_dist=eff_stop_dist, is_rev=False
+            speed, v_tgt, dt, stop_dist=eff_stop_dist, is_rev=False, allow_high_gear=allow_high_gear
         )
         return VehicleControl(gear=GearMode.DRIVE, throttle=thr, brake=brk, steering=steer), rem_dist
 
@@ -931,6 +1177,8 @@ class VLAChassis:
         stop_dist: float | None = None,
     ) -> VehicleControl:
         """规范倒车控制（先停稳等待 REVERSE 真实回显，再正目标速低速倒车）。"""
+        self.upshift_phase = "IDLE"
+        self.upshift_timer = 0.0
         steer = self._slew_steer(steer_cmd, dt)
         if msg.main_vehicle.gear != GearMode.REVERSE:
             self.throttle = 0.0
@@ -959,6 +1207,7 @@ class VLAChassis:
         v_max: float,
         stop_at_goal: bool = False,
         bounds_rect: RectObstacle | None = None,
+        zone_rect: RectObstacle | None = None,
     ) -> tuple[VehicleControl, dict]:
         """阿克曼运动学前向圆弧采样局部规划器（R_min=3.6m，2-disk 车身包络，零 180° 奇异点）。
 
@@ -972,13 +1221,12 @@ class VLAChassis:
         lon_g = (gx - x) * math.cos(yaw) + (gy - y) * math.sin(yaw)
         ang_g = abs(wrap_pi(math.atan2(gy - y, gx - x) - yaw)) if dist_goal > 0.2 else 0.0
         goal_in_front = lon_g > 0.2 and ang_g < 0.85
-        # 速度联动前瞻安全距（车速越高前瞻与移动车预留越充裕）
-        s_hor = clamp(5.2 + 1.25 * max(0.0, speed), 5.2, 10.5)
+        # 速度联动前瞻安全距（适配 14~15 km/h 直道巡航制动与动态车预留）
+        s_hor = clamp(5.2 + 1.45 * max(0.0, speed), 5.2, 12.0)
         if stop_at_goal and goal_in_front:
             s_hor = min(s_hor, max(2.4, dist_goal))
-        n_steps = 8
+        n_steps = 10
         ds = s_hor / n_steps
-        v_pred = max(1.6, abs_v)
         ego_disk_r = 1.15
         # 13 条可执行曲率 (R_min = 3.60 m，匹配 WHEELBASE=2.85 / STEER_K_FWD=0.704)
         k_cands = (0.0, 0.04, -0.04, 0.09, -0.09, 0.145, -0.145, 0.20, -0.20, 0.245, -0.245, 0.278, -0.278)
@@ -988,12 +1236,26 @@ class VLAChassis:
         straight_clr = 99.0
 
         goal_wall_d = -rect_clearance(gx, gy, bounds_rect) if bounds_rect is not None else 99.0
+        goal_zone_clr = rect_clearance(gx, gy, zone_rect) if (bounds_rect is None and zone_rect is not None) else 99.0
         ego_fx, ego_fy = math.cos(yaw), math.sin(yaw)
+        ego_zone_clr = (
+            max(rect_clearance(x, y, zone_rect), rect_clearance(x + 1.45 * ego_fx, y + 1.45 * ego_fy, zone_rect))
+            if (bounds_rect is None and zone_rect is not None)
+            else -99.0
+        )
+        start_bd_wds = (
+            (
+                -rect_clearance(x, y, bounds_rect),
+                -rect_clearance(x + 1.45 * ego_fx, y + 1.45 * ego_fy, bounds_rect),
+            )
+            if bounds_rect is not None
+            else None
+        )
 
         def _beam_clearance(
             px: float,
             py: float,
-            horizon_s: float = 4.0,
+            horizon_s: float = 4.5,
             oncoming_only_ref: tuple[float, float] | None = None,
             evade_only: bool = False,
             front_only: bool = False,
@@ -1012,11 +1274,22 @@ class VLAChassis:
                     continue
                 if evade_only:
                     is_head_on = cos_r < -0.50
-                    is_rear_fast = (lon_r < -0.5) and (cos_r > 0.50) and (v_m > abs_v + 0.8)
-                    # 自车中心已在对方扫掠带核心 (<2.35m) 或正处于侧逃锁定期内旋转离轨时，持续归类为侧逃目标（防转过60°误切刹停）
+                    closing_v = v_m * cos_r - abs_v
+                    is_rear_same = (lon_r < -0.3) and (cos_r > 0.52)
+                    d_ref_now = math.hypot(ox - rx, oy - ry)
+                    ttc_r = (max(0.0, -lon_r - 2.5) / max(0.2, closing_v)) if closing_v > 0.2 else 99.0
+                    is_rear_fast = (
+                        is_rear_same
+                        and (v_m >= 3.4 or closing_v >= 1.25)
+                        and (closing_v >= 0.70)
+                        and d_ref_now <= 22.0
+                        and (ttc_r <= 4.2 or (d_ref_now <= 9.0 and closing_v >= 0.85))
+                    )
+                    # 自车中心已在对方扫掠带核心 (<2.35m) 或正处于侧逃锁定期内旋转离轨时，持续归类为侧逃目标（防转过60°误切刹停）；
+                    # 但同向后方跟车必须满足 is_rear_fast，禁止因同车道 d_ref<2.35 对低速/同速后车误触发惊慌侧逃
                     t_ref = clamp(((rx - ox) * vx + (ry - oy) * vy) / v2, -0.4, horizon_s)
                     d_ref = math.hypot(rx - (ox + vx * t_ref), ry - (oy + vy * t_ref))
-                    in_core_or_evading = (d_ref < 2.35) or (self.evade_lock_timer > 0.0 and cos_r < 0.25)
+                    in_core_or_evading = (not is_rear_same) and ((d_ref < 2.35) or (self.evade_lock_timer > 0.0 and cos_r < 0.25))
                     if not (is_head_on or is_rear_fast or in_core_or_evading):
                         continue
                 if (rx - ox) * vx + (ry - oy) * vy <= 0.0:
@@ -1028,7 +1301,7 @@ class VLAChassis:
             return best_bc
 
         # 区分三类动态威胁：1) 迎面对冲车（满舵侧逃）；2) 后方快速追近车（严禁刹停/倒车，加速侧让离轨）；3) 横向/斜向切入车（平顺礼让刹停）
-        ego_beam_clr = _beam_clearance(x, y, horizon_s=4.0, evade_only=True)
+        ego_beam_clr = _beam_clearance(x, y, horizon_s=4.5, evade_only=True)
         ego_front_beam_clr = _beam_clearance(x, y, horizon_s=3.4, front_only=True)
         crossing_yield = False
         ego_rear_threat = False
@@ -1041,11 +1314,14 @@ class VLAChassis:
             d_now = math.hypot(ox - x, oy - y)
             cos_rel = (ego_fx * vx + ego_fy * vy) / v_mag
             lon_obs = (ox - x) * ego_fx + (oy - y) * ego_fy
-            is_rear_chaser = (lon_obs < -0.5) and (cos_rel > 0.50) and (v_mag > abs_v + 0.8)
+            closing_v = v_mag * cos_rel - abs_v
+            # 仅当后方同向车（航向夹角 <58°）显著快于自车且具备真实追近 TTC 威胁时激活后追侧让，避免把斜向横切车误归为后追而取消路口礼让
+            is_rear_chaser = (lon_obs < -0.3) and (cos_rel > 0.52) and (v_mag >= 3.4 or closing_v >= 1.25) and (closing_v >= 0.70)
             closing = (x - ox) * vx + (y - oy) * vy > 0.0
-            if is_rear_chaser and closing and d_now <= 20.0:
-                t_r = clamp(((x - ox) * vx + (y - oy) * vy) / (v_mag * v_mag), 0.0, 4.0)
-                if math.hypot(x - (ox + vx * t_r), y - (oy + vy * t_r)) - (mrad + ego_disk_r) < 1.35:
+            ttc_r = (max(0.0, -lon_obs - 2.5) / max(0.2, closing_v)) if closing_v > 0.2 else 99.0
+            if is_rear_chaser and closing and d_now <= 22.0 and (ttc_r <= 4.2 or (d_now <= 9.0 and closing_v >= 0.85)):
+                t_r = clamp(((x - ox) * vx + (y - oy) * vy) / (v_mag * v_mag), 0.0, 4.5)
+                if math.hypot(x - (ox + vx * t_r), y - (oy + vy * t_r)) - (mrad + ego_disk_r) < 1.65:
                     ego_rear_threat = True
             # 仅对位于前方的逼近威胁车记录背离倒车舵向，严禁向后方追近车倒车
             if closing and lon_obs > 0.5 and d_now <= 12.0:
@@ -1056,28 +1332,32 @@ class VLAChassis:
                     # 车体横向分量决定威胁在自车左侧还是右侧，倒车时向背离侧甩尾离开走廊
                     lat_obs = -(ox - x) * ego_fy + (oy - y) * ego_fx
                     evade_rev_steer = 0.85 if lat_obs >= 0.0 else -0.85
-            # 横向/斜向穿行车（排除后方追近车，且仅当自车当前位姿在走廊外安全可停时礼让，绝不在对方车头前原地刹停等撞）
+            # 横向/斜向穿行车（排除后方追近车，且仅当自车当前位姿在走廊外安全可停时提前礼让，绝不在对方车头前原地刹停等撞）
             t_cur_m = clamp(((x - ox) * vx + (y - oy) * vy) / (v_mag * v_mag), -0.4, 4.0)
             d_perp_ego = math.hypot(x - (ox + vx * t_cur_m), y - (oy + vy * t_cur_m))
             safe_to_stop_here = (d_perp_ego >= 2.40) and not (self.evade_lock_timer > 0.0 and (d_perp_ego - (mrad + ego_disk_r)) < 0.80)
-            if cos_rel >= -0.50 and (not is_rear_chaser) and safe_to_stop_here and d_now <= 14.5:
-                for t_c in (0.0, 0.4, 0.9, 1.5, 2.2):
+            if cos_rel >= -0.50 and (not is_rear_chaser) and safe_to_stop_here and d_now <= 21.0:
+                lon_yield_hi = max(6.8, 3.2 + 1.40 * abs_v)
+                for t_c in (0.0, 0.4, 0.9, 1.5, 2.2, 2.8, 3.5):
                     fx_c = ox + vx * t_c - x
                     fy_c = oy + vy * t_c - y
                     lon_c = fx_c * ego_fx + fy_c * ego_fy
                     lat_c = -fx_c * ego_fy + fy_c * ego_fx
-                    if -0.5 <= lon_c <= 6.8 and abs(lat_c) <= (mrad + ego_disk_r + 0.65):
+                    if -0.5 <= lon_c <= lon_yield_hi and abs(lat_c) <= (mrad + ego_disk_r + 0.65):
                         crossing_yield = True
                         break
         best_feasible = None   # (cost, k, min_clr, min_mov_clr, free_dist, end_beam_clr, evade_beam_clr)
         best_fallback = None   # (fb_key, free_dist, k, min_clr, hit_by_mov, end_beam_clr, static_free)
-        in_evade_beam = (not crossing_yield) and (ego_beam_clr < 1.35)
+        in_evade_beam = (not crossing_yield) and (ego_beam_clr < (1.65 if ego_rear_threat else 1.35))
+        # 后追侧逃期自车主动维持 >=2.65m/s 加速离轨，预测步时与之对齐避免低估自车前移把内侧安全逃生弧误判碰撞
+        v_pred = max(2.65 if ego_rear_threat else 1.6, abs_v)
 
         for k in k_cands:
             ax, ay, ayaw = x, y, yaw
             stat_ax, stat_ay = x, y
             ev_short_ax, ev_short_ay = x, y
             ev_peak_bc = -99.0
+            ev_min_bc = 99.0
             min_clr = 99.0
             min_mov_clr = 99.0
             min_wall_d = 99.0
@@ -1103,12 +1383,15 @@ class VLAChassis:
                 step_wall_d = 99.0
                 t_k = (step_i * ds) / v_pred
 
-                for px, py in disks:
+                for disk_i, (px, py) in enumerate(disks):
                     if bounds_rect is not None:
                         wd = -rect_clearance(px, py, bounds_rect)
                         if wd < step_wall_d:
                             step_wall_d = wd
                         d_b = wd - ego_disk_r
+                        # 自车若已被外力顶出/贴紧边界，放行严格增大内向净距的回归弧线，杜绝出界永久死锁
+                        if start_bd_wds is not None and start_bd_wds[disk_i] < ego_disk_r + 0.05 and wd > start_bd_wds[disk_i] + 0.02:
+                            d_b = max(d_b, 0.05)
                         if d_b < step_clr:
                             step_clr = d_b
                         if d_b < step_static_clr:
@@ -1144,9 +1427,11 @@ class VLAChassis:
                     if s_cur <= 2.2 or step_i == 1:
                         ev_short_ax, ev_short_ay = nx, ny
                     if in_evade_beam and s_cur <= 3.8:
-                        bc_s = _beam_clearance(nx, ny, horizon_s=4.0, oncoming_only_ref=(x, y), evade_only=True)
+                        bc_s = _beam_clearance(nx, ny, horizon_s=4.5, oncoming_only_ref=(x, y), evade_only=True)
                         if bc_s > ev_peak_bc:
                             ev_peak_bc = bc_s
+                        if bc_s < ev_min_bc:
+                            ev_min_bc = bc_s
 
                 if step_clr < 0.0 and not collided:
                     # 仅保留碰撞前安全前缀的 min_clr，防止远端触碰把顺路弧线罚爆反而反向拐向边界墙
@@ -1156,7 +1441,7 @@ class VLAChassis:
                     if step_i == 1:
                         min_clr = step_clr
                         min_mov_clr = min(min_mov_clr, step_mov_clr)
-                    if ego_beam_clr >= 1.35 or static_collided:
+                    if (not in_evade_beam) or static_collided:
                         break
 
                 if not collided:
@@ -1173,17 +1458,31 @@ class VLAChassis:
             if k == 0.0:
                 straight_clr = min_clr
 
-            # 侧逃走廊脱出度严格在短时窗口 (s<=3.8m) 评估，防止长弧回卷惩罚满舵逃逸、迫使半途回正
-            short_beam_clr = _beam_clearance(ev_short_ax, ev_short_ay, horizon_s=4.0, oncoming_only_ref=(x, y), evade_only=True)
-            end_beam_clr = ev_peak_bc if (in_evade_beam and ev_peak_bc > -90.0) else _beam_clearance(stat_ax, stat_ay, horizon_s=4.0, oncoming_only_ref=(x, y), evade_only=True)
-            evade_beam_clr = 0.50 * short_beam_clr + 0.50 * end_beam_clr
+            # 侧逃走廊脱出度严格在短时窗口 (s<=3.8m) 评估，并惩罚先横穿对方车头中线再绕出的危险弧线
+            short_beam_clr = _beam_clearance(ev_short_ax, ev_short_ay, horizon_s=4.5, oncoming_only_ref=(x, y), evade_only=True)
+            end_beam_clr = ev_peak_bc if (in_evade_beam and ev_peak_bc > -90.0) else _beam_clearance(stat_ax, stat_ay, horizon_s=4.5, oncoming_only_ref=(x, y), evade_only=True)
+            ev_dip = max(0.0, ego_beam_clr - ev_min_bc) if (in_evade_beam and ev_min_bc < 90.0) else 0.0
+            evade_beam_clr = 0.50 * short_beam_clr + 0.50 * end_beam_clr - 1.5 * ev_dip
+            start_wall_d = start_bd_wds[0] if start_bd_wds is not None else 99.0
+            end_wall_d = -rect_clearance(stat_ax, stat_ay, bounds_rect) if bounds_rect is not None else 99.0
+            inward_ev_bonus = (
+                0.35 * (end_wall_d - start_wall_d)
+                if (ego_rear_threat and bounds_rect is not None and start_wall_d < 12.0)
+                else 0.0
+            )
             keep_ev_side = (
                 1
                 if (in_evade_beam and self.evade_lock_timer > 0.0 and self.evade_side_lock != 0 and k * self.evade_side_lock >= 0.0)
                 else 0
             )
             if in_evade_beam:
-                fb_key = (1 if static_free >= 2.3 else 0, keep_ev_side if static_free >= 2.3 else 0, evade_beam_clr, free_dist, -abs(k - self.last_rollout_k))
+                fb_key = (
+                    1 if static_free >= 2.3 else 0,
+                    keep_ev_side if static_free >= 2.3 else 0,
+                    evade_beam_clr + inward_ev_bonus,
+                    free_dist,
+                    -abs(k - self.last_rollout_k),
+                )
             else:
                 fb_key = (0, 0, free_dist, min_clr, -abs(k - self.last_rollout_k))
             if best_fallback is None or fb_key > best_fallback[0]:
@@ -1204,11 +1503,34 @@ class VLAChassis:
                 if (bounds_rect is not None and goal_wall_d >= 4.5 and min_wall_d < 5.5)
                 else 0.0
             )
+            # 有围墙区遭遇后方追近快车时，适度引导向开阔内场躲让（同时保持权重低于走廊斥力，避免内侧受阻时退回直行）
+            rear_out_pen = (
+                (6.0 * max(0.0, start_wall_d - end_wall_d) - 2.5 * min(4.5, max(0.0, end_wall_d - start_wall_d)))
+                if (ego_rear_threat and bounds_rect is not None and start_wall_d < 12.0)
+                else 0.0
+            )
+            # 无硬围墙区域（如停车区）目标在区内时，对车头逼近/越出区界的弧线施加柔和向内引导（与 wall_pen 对称），防止受后车软斥力外拐冲进外圈车流
+            end_zone_clr = (
+                max(
+                    rect_clearance(stat_ax, stat_ay, zone_rect),
+                    rect_clearance(stat_ax + 1.45 * math.cos(ayaw), stat_ay + 1.45 * math.sin(ayaw), zone_rect),
+                )
+                if (bounds_rect is None and zone_rect is not None)
+                else -99.0
+            )
+            zone_thresh = max(-1.2, ego_zone_clr - 0.15)
+            zone_out_pen = (
+                3.2 * (end_zone_clr - zone_thresh) ** 2
+                if (bounds_rect is None and zone_rect is not None and goal_zone_clr <= -1.0 and end_zone_clr > zone_thresh)
+                else 0.0
+            )
             wrong_way_pen = 2.4 * max(0.0, h_err - 1.35) if (dist_goal > 2.8 and not in_evade_beam) else 0.0
             mov_pen = 2.5 * (mov_soft_d - min_mov_clr) ** 2 if min_mov_clr < mov_soft_d else 0.0
             # 迎面/后方追近车扫掠走廊斥力：侧逃期内持续最大化横向逃逸速率，配独立侧逃方向锁防左右横跳
-            beam_pen = (14.0 * (2.8 - evade_beam_clr) ** 2 if evade_beam_clr < 2.8 else 0.0) + (
-                4.5 * max(0.0, 4.5 - evade_beam_clr) if in_evade_beam else 0.0
+            beam_pen = (
+                (14.0 * (2.8 - evade_beam_clr) ** 2 if evade_beam_clr < 2.8 else 0.0)
+                + (4.5 * max(0.0, 4.5 - evade_beam_clr) if in_evade_beam else 0.0)
+                + 12.0 * ev_dip
             )
             evade_flip_pen = (
                 4.5
@@ -1221,7 +1543,7 @@ class VLAChassis:
             smooth_pen = 0.65 * abs(k) + 2.2 * abs(k - self.last_rollout_k)
             cost = (
                 1.0 * d_end + 1.85 * h_err + 0.55 * yaw_align
-                + clr_pen + short_pen + wall_pen + wrong_way_pen + mov_pen + beam_pen + evade_flip_pen + hyst_pen + smooth_pen
+                + clr_pen + short_pen + wall_pen + rear_out_pen + zone_out_pen + wrong_way_pen + mov_pen + beam_pen + evade_flip_pen + hyst_pen + smooth_pen
             )
             eff_clr = min(min_clr, max(0.05, 0.25 * (free_dist - min_req_free))) if collided else min_clr
             if best_feasible is None or cost < best_feasible[0]:
@@ -1234,7 +1556,7 @@ class VLAChassis:
                 vc = VehicleControl(gear=GearMode.DRIVE, throttle=0.0, brake=BRAKE_HOLD_FLAT, steering=steer_hold)
             else:
                 vc = VehicleControl(gear=msg.main_vehicle.gear, throttle=0.0, brake=BRAKE_HOLD_FLAT, steering=steer_hold)
-            return vc, {"static_blocked": False, "moving_yield": False, "min_clr": 99.0, "best_k": 0.0, "rem_dist": dist_goal}
+            return vc, {"static_blocked": False, "moving_yield": False, "rear_threat": False, "min_clr": 99.0, "best_k": 0.0, "rem_dist": dist_goal}
 
         if best_feasible is not None:
             _, best_k, min_clr, min_mov_clr, _, end_beam_clr, best_ev_beam = best_feasible
@@ -1245,23 +1567,31 @@ class VLAChassis:
             elif ang_g >= 1.10 or (min_clr >= 1.35 and abs(best_k) <= 0.04):
                 self.avoid_lock_timer = min(self.avoid_lock_timer, 0.2)
             raw_steer = 0.0 if (stop_at_goal and goal_in_front and dist_goal < 1.2) else self._steer_from_kappa(best_k, is_rev=False)
-            evading_beam = in_evade_beam and (end_beam_clr > ego_beam_clr + 0.45 or best_ev_beam > ego_beam_clr + 0.40)
+            evading_beam = in_evade_beam and (
+                end_beam_clr > ego_beam_clr + (0.30 if ego_rear_threat else 0.45)
+                or best_ev_beam > ego_beam_clr + (0.25 if ego_rear_threat else 0.40)
+            )
             if evading_beam and abs(best_k) >= 0.10:
                 self.evade_side_lock = 1 if best_k > 0.0 else -1
                 self.evade_lock_timer = 1.4
-            # 侧逃期间平滑维持大舵角包络（消除 abs_v 越界阶跃跌至 0.48 导致逃逸中途回轮）
-            ev_str_lim = max(self._steer_limit_for_speed(abs_v), lerp(abs_v, 2.55, 3.40, 0.95, 0.60))
+            # 侧逃期间平滑维持大舵角包络；后方追近快车限舵 <=0.74 防满舵搓胎掉速至 1.2m/s 被追尾
+            ev_cap_hi = lerp(abs_v, 1.50, 3.40, 0.74, 0.56) if ego_rear_threat else lerp(abs_v, 2.55, 3.40, 0.95, 0.60)
+            ev_str_lim = max(self._steer_limit_for_speed(abs_v), ev_cap_hi)
             max_str = ev_str_lim if evading_beam else self._steer_limit_for_speed(abs_v)
             steer = self._slew_steer(
                 clamp(raw_steer, -max_str, max_str), dt,
                 min(abs_v, 1.0) if evading_beam else abs_v, urgent=evading_beam,
             )
 
-            v_curv = math.sqrt(CURVE_A_LAT_MAX / max(abs(best_k), 1e-4))
+            # 弯道目标速与转向执行器侧向加速度包络匹配：配合大圆角顺滑过弯保持 ~2.4~2.8 m/s，并由 |vel_y| 侧滑闭环守底
+            a_lat_lim = CURVE_A_LAT_MAX if (evading_beam or ego_rear_threat) else min(CURVE_A_LAT_MAX, 1.28 * STEER_ALAT_ENVELOPE)
+            v_curv = math.sqrt(a_lat_lim / max(abs(best_k), 1e-4))
             steer_demand = max(abs(steer), abs(raw_steer))
-            v_steer = max(V_TURN_MIN, V_CRUISE_MAX * (1.0 - 0.62 * steer_demand))
-            v_clr = lerp(min_clr, 0.0, 1.10, 1.25, v_max) if min_clr < 1.10 else v_max
+            v_steer = max(V_TURN_MIN, V_CRUISE_MAX * (1.0 - 0.58 * steer_demand))
+            v_clr = lerp(min_clr, 0.0, 1.10, 1.25, min(v_max, 2.95)) if min_clr < 1.10 else v_max
             v_tgt = min(v_max, v_curv, v_steer, v_clr)
+            if (not evading_beam) and (not ego_rear_threat) and self.lat_speed > 0.55 and abs(steer) > 0.18:
+                v_tgt = min(v_tgt, lerp(self.lat_speed, 0.55, 1.05, min(v_max, 2.80), V_TURN_MIN))
 
             moving_yield = False
             stop_d: float | None = dist_goal if (stop_at_goal and goal_in_front) else None
@@ -1271,7 +1601,12 @@ class VLAChassis:
                 stop_d = 0.25 if stop_d is None else min(stop_d, 0.25)
             elif evading_beam:
                 moving_yield = True
-                v_tgt = min(v_max, max(v_tgt, 2.25))
+                v_tgt = min(v_max, max(v_tgt, 2.75 if ego_rear_threat else 2.45))
+                stop_d = None
+            elif ego_rear_threat and min_clr >= 0.0:
+                # 后方快车逼近且前向静态净空时严禁减速点刹，维持巡航速顺畅滑离对方车道
+                moving_yield = True
+                v_tgt = min(v_max, max(v_tgt, 2.75))
                 stop_d = None
             elif min_mov_clr < mov_yield_d and (not ego_rear_threat):
                 moving_yield = True
@@ -1279,7 +1614,7 @@ class VLAChassis:
                 if min_mov_clr < 0.30 + 0.08 * abs_v:
                     sd_m = max(0.15, min_mov_clr + 0.8)
                     stop_d = sd_m if stop_d is None else min(stop_d, sd_m)
-            if stop_at_goal and goal_in_front and dist_goal < 4.5 and (not evading_beam):
+            if stop_at_goal and goal_in_front and dist_goal < 4.5 and (not evading_beam) and (not ego_rear_threat):
                 v_tgt = min(v_tgt, lerp(dist_goal, 0.5, 4.5, 0.75, 2.2))
 
             thr, brk = self._step_longitudinal(speed, v_tgt, dt, stop_dist=stop_d, is_rev=False)
@@ -1288,33 +1623,39 @@ class VLAChassis:
                 "static_blocked": False,
                 "moving_yield": moving_yield,
                 "moving_evade_rev": False,
+                "rear_threat": ego_rear_threat,
                 "evade_rev_steer": evade_rev_steer,
                 "min_clr": min_clr,
                 "best_k": best_k,
                 "rem_dist": dist_goal,
             }
 
-        # 全部前向圆弧均在 <3.6m 受阻：若正处迎面/后方追近车轨道且存在>=2.3m静态无碰侧逃口，满舵紧半径果断侧逃
+        # 全部前向圆弧均在 <3.6m 受阻：若正处迎面/后方追近车轨道且存在>=2.0~2.3m静态无碰侧逃口，满舵果断侧逃
         assert best_fallback is not None
         _, best_free, fb_k, fb_clr, fb_mov, fb_beam_clr, fb_static_free = best_fallback
         raw_steer = self._steer_from_kappa(fb_k, is_rev=False)
-        evade_fb = in_evade_beam and fb_beam_clr > ego_beam_clr + 0.45 and fb_static_free >= 2.3
+        evade_fb = in_evade_beam and (
+            (fb_beam_clr > ego_beam_clr + 0.45 and fb_static_free >= 2.3)
+            or (ego_rear_threat and fb_static_free >= 2.0 and fb_beam_clr >= ego_beam_clr - 0.15)
+        )
         if evade_fb and abs(fb_k) >= 0.10:
             self.evade_side_lock = 1 if fb_k > 0.0 else -1
             self.evade_lock_timer = 1.4
-        ev_fb_lim = max(self._steer_limit_for_speed(abs_v), lerp(abs_v, 2.55, 3.40, 0.95, 0.60))
+        ev_fb_hi = lerp(abs_v, 1.50, 3.40, 0.74, 0.56) if ego_rear_threat else lerp(abs_v, 2.55, 3.40, 0.95, 0.60)
+        ev_fb_lim = max(self._steer_limit_for_speed(abs_v), ev_fb_hi)
         max_str = ev_fb_lim if evade_fb else self._steer_limit_for_speed(abs_v)
         steer = self._slew_steer(
             clamp(raw_steer, -max_str, max_str), dt,
             min(abs_v, 1.0) if evade_fb else abs_v, urgent=evade_fb,
         )
         if evade_fb:
-            thr, brk = self._step_longitudinal(speed, min(2.25, v_max), dt, stop_dist=None, is_rev=False)
+            thr, brk = self._step_longitudinal(speed, min(2.35 if ego_rear_threat else 2.25, v_max), dt, stop_dist=None, is_rev=False)
             vc = VehicleControl(gear=GearMode.DRIVE, throttle=thr, brake=brk, steering=steer)
             return vc, {
                 "static_blocked": False,
                 "moving_yield": True,
                 "moving_evade_rev": False,
+                "rear_threat": ego_rear_threat,
                 "evade_rev_steer": evade_rev_steer,
                 "min_clr": fb_clr,
                 "best_k": fb_k,
@@ -1325,9 +1666,10 @@ class VLAChassis:
         thr, brk = self._step_longitudinal(speed, 0.0, dt, stop_dist=max(0.05, best_free - 0.6), is_rev=False)
         vc = VehicleControl(gear=GearMode.DRIVE, throttle=thr, brake=brk, steering=steer)
         return vc, {
-            "static_blocked": (not fb_mov) and (not crossing_yield) and (not moving_evade_rev) and abs_v <= 0.28,
-            "moving_yield": fb_mov or crossing_yield or moving_evade_rev,
+            "static_blocked": (not fb_mov) and (not crossing_yield) and (not moving_evade_rev) and (not ego_rear_threat) and abs_v <= 0.28,
+            "moving_yield": fb_mov or crossing_yield or moving_evade_rev or ego_rear_threat,
             "moving_evade_rev": moving_evade_rev,
+            "rear_threat": ego_rear_threat,
             "evade_rev_steer": evade_rev_steer,
             "min_clr": fb_clr,
             "best_k": fb_k,
@@ -1406,22 +1748,28 @@ def run_episode(ep_idx: int, vision: AsyncVisionWorker):
 
             if abs(chassis.raw_acc) >= 3.2:
                 logger.warning(
-                    "PEAK_ACC t=%6.2f ph=%-12s v=%5.2f raw_a=%+5.2f dt=%.3f g=%s thr=%.4f brk=%.3f str=%+.2f",
-                    now_t, task.phase, speed, chassis.raw_acc, dt,
+                    "PEAK_ACC t=%6.2f ph=%-12s v=%5.2f vy=%+5.2f raw_a=%+5.2f dt=%.3f g=%s thr=%.4f brk=%.3f str=%+.2f",
+                    now_t, task.phase, speed, chassis.vel_y, chassis.raw_acc, dt,
                     vc.gear.name[0], vc.throttle, vc.brake, vc.steering,
                 )
             if now_t - last_log_t >= 0.5 or frame_idx <= 3:
                 last_log_t = now_t
+                hg_tag = (
+                    f" hg={int(chassis.in_high_gear)}"
+                    + (f"[{chassis.upshift_phase}]" if chassis.upshift_phase != "IDLE" else "")
+                    if chassis.high_gear_enabled
+                    else ""
+                )
                 logger.info(
-                    "t=%6.2f ph=%-12s pos=(%6.2f,%6.2f) yaw=%6.1f v=%5.2f a=%+5.2f raw_a=%+5.2f "
-                    "g=%s thr=%.4f brk=%.3f str=%+.2f",
-                    now_t, task.phase, x, y, math.degrees(yaw), speed, chassis.meas_acc, chassis.raw_acc,
-                    vc.gear.name[0], vc.throttle, vc.brake, vc.steering,
+                    "t=%6.2f ph=%-12s pos=(%6.2f,%6.2f) yaw=%6.1f v=%5.2f vy=%+5.2f a=%+5.2f raw_a=%+5.2f "
+                    "g=%s thr=%.4f brk=%.3f str=%+.2f%s",
+                    now_t, task.phase, x, y, math.degrees(yaw), speed, chassis.vel_y, chassis.meas_acc, chassis.raw_acc,
+                    vc.gear.name[0], vc.throttle, vc.brake, vc.steering, hg_tag,
                 )
 
         logger.info(
-            "=== VLA EP %d END kind=%s frames=%d max_v=%.2f peak_|raw_a|=%.2f tx=%d final_phase=%s ===",
-            ep_idx, kind, frame_idx, max_v, chassis.peak_raw_acc, tx_count, task.phase,
+            "=== VLA EP %d END kind=%s frames=%d max_v=%.2f peak_|vy|=%.2f peak_|raw_a|=%.2f tx=%d final_phase=%s ===",
+            ep_idx, kind, frame_idx, max_v, chassis.peak_lat_speed, chassis.peak_raw_acc, tx_count, task.phase,
         )
         print(
             f"[VLA 第 {ep_idx} 局结束] frames={frame_idx} max_v={max_v:.2f}m/s "

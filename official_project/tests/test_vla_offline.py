@@ -40,6 +40,8 @@ from vla_parser import (
     parse_text_nav,
 )
 from vla_tasks import (
+    PATROL_V_RING,
+    PATROL_V_ZONE,
     FunctionZoneTask,
     ParkingViolationTask,
     TextNavTask,
@@ -63,6 +65,7 @@ from vla_vision import (
     _merge_coco_vehicles,
     classify_body_color,
     detect_road_obstacles,
+    is_road_barrier_box,
     is_tuk_tuk_palette,
     is_yellow_roof_plate,
     project_pixel_to_world,
@@ -857,7 +860,7 @@ class TestVLAPlanningAndLifecycle(unittest.TestCase):
         t3._start_zone_patrol(34.6, -4.05, math.pi, 2.0)
         self.assertTrue(t3.entry_gate_mode)
         self.assertTrue(t3.loop_closed)
-        self.assertGreater(t3.loop_total_m, 95.0)
+        self.assertGreater(t3.loop_total_m, 91.0)
         self.assertLess(t3.loop_total_m, 108.0)
         for px, py in t3.loop_pts:
             self.assertLessEqual(abs(px), 14.0)
@@ -2292,6 +2295,851 @@ class TestVLAPlanningAndLifecycle(unittest.TestCase):
         t3_cc._step_patrol_body(m_cc, {}, {}, ch_cc, 15.0, -6.5, math.radians(15.0), 0.8, 0.067, 74.0)
         self.assertEqual(t3_cc.phase, "RECOVER_REV", "5.5s full-lock circling without progress must trigger 3-point RECOVER_REV")
         self.assertIs(t3_cc.chase_track, tr_cc, "Anti-circle reverse must preserve chase_track")
+
+    def test_retest3_rear_chaser_evasion_cam3_priority_oob_recovery_and_far_static_filter(self):
+        """回归人工 12 局复测全部根因：动态场景 cam3 50%提频、后方快车不横穿中线闭环侧让、顶推禁倒车+全量冷却、出界双向恢复、远距急转静车零误翻。"""
+        _, sd2 = _load_dump_static("停车区违规检测任务")
+        _, sd3 = _load_dump_static("功能区合规检测任务")
+
+        # 1) submit_patrol 在 rear_priority=False 时 1/3 轮询 cam3，True 时提升至 1/2 轮询 cam3
+        import threading
+        dummy_w = object.__new__(AsyncVisionWorker)
+        dummy_w._lock = threading.Lock()
+        dummy_w._det_event = threading.Event()
+        dummy_w.ready = True
+        dummy_w.det_busy = False
+        dummy_w._rr_idx = 0
+        dummy_w._pending_det = None
+        dummy_img = np.zeros((16, 16, 3), dtype=np.uint8)
+        cams = {c: dummy_img for c in ("0", "1", "2", "3")}
+        picks_norm, picks_prio = [], []
+        for _ in range(6):
+            dummy_w.det_busy = False
+            self.assertTrue(dummy_w.submit_patrol(cams, {}, 0.0, 0.0, 0.0, rear_priority=False))
+            picks_norm.append(sorted(dummy_w._pending_det[1].keys()))
+        self.assertEqual(sum("3" in p for p in picks_norm), 2, f"Static schedule must poll cam3 1/3: {picks_norm}")
+        dummy_w._rr_idx = 0
+        for _ in range(8):
+            dummy_w.det_busy = False
+            self.assertTrue(dummy_w.submit_patrol(cams, {}, 0.0, 0.0, 0.0, rear_priority=True))
+            picks_prio.append(sorted(dummy_w._pending_det[1].keys()))
+        self.assertEqual(sum("3" in p for p in picks_prio), 4, f"Dynamic schedule must poll cam3 1/2: {picks_prio}")
+
+        # 2) 后方 5.8 m/s 同向追近 SUV 闭环仿真：自车位于对方中线右侧 1.0 m，必须向右内侧切离（绝不左打横穿中线、绝不刹停），全程 min_d >= 3.2 m
+        vis = types.SimpleNamespace(
+            ready=True, pop_patrol=lambda: None, pop_plate_hits=lambda: [],
+            submit_patrol=lambda *a, **kw: True, pop_sign=lambda: None,
+            submit_sign=lambda *a, **kw: False,
+        )
+        fz_bounds = FunctionZoneTask(sd3, vis).bounds_rect
+        ch = VLAChassis()
+        ch.scene_thr_scale = 0.56
+        ch.break_calibrated = True
+        ch.calib_break_thr = 0.0063
+        ch.broke_static = True
+        ch.throttle = 0.0050
+        ex, ey, eyaw, ev = -15.5, -5.0, math.pi / 2.0, 2.0
+        sx, sy, svy = -16.5, -18.5, 5.8
+        min_d = 99.0
+        max_west_x = ex
+        for step_i in range(65):  # 4.35 s @ 15 Hz
+            dt_s = 0.067
+            t_cur = 36.0 + step_i * dt_s
+            m = types.SimpleNamespace(
+                pose_gnss=types.SimpleNamespace(pos_x=ex, pos_y=ey, ori_z=-math.degrees(eyaw)),
+                main_vehicle=types.SimpleNamespace(speed=ev, gear=GearMode.DRIVE),
+                scene_status=types.SimpleNamespace(used_time=t_cur, time_limit=120.0, sub_scene_name="fz"),
+            )
+            ch.update_kinematics(m)
+            vc, info = ch.follow_rollout(
+                m, ex, ey, eyaw, ev, dt_s,
+                goal_xy=(-13.5, ey + 6.0), goal_yaw=math.pi / 2.0,
+                avoid_rects=[], static_cars=[],
+                moving_cars=[(sx, sy, 0.0, svy, 2.15)],
+                v_max=2.65,
+                bounds_rect=fz_bounds,
+            )
+            if info.get("rear_threat"):
+                self.assertLessEqual(vc.brake, 0.006, f"Rear chaser must NOT trigger brake-check at step {step_i}: brk={vc.brake}")
+                self.assertGreaterEqual(ev, 1.85, f"Ego must maintain speed while clearing rear chaser at step {step_i}: v={ev:.2f}")
+                self.assertFalse(info["static_blocked"], "Rear chaser must NEVER mark static_blocked")
+            # 简明前向阿克曼步进
+            kappa = -math.tan(vc.steering * 0.704) / 2.85
+            a_sim = vc.throttle * 310.0 - 0.25 - 0.08 * ev - vc.brake * 40.0
+            ev = max(0.0, min(3.5, ev + a_sim * dt_s))
+            eyaw = wrap_pi(eyaw + ev * kappa * dt_s)
+            ex += ev * math.cos(eyaw) * dt_s
+            ey += ev * math.sin(eyaw) * dt_s
+            sy += svy * dt_s
+            min_d = min(min_d, math.hypot(ex - sx, ey - sy))
+            max_west_x = min(max_west_x, ex)
+        self.assertGreaterEqual(min_d, 3.20, f"Closed-loop rear-overtake must stay collision-free, min_d={min_d:.2f}m")
+        self.assertGreater(max_west_x, -16.1, f"Ego must evade RIGHT/inward, not cross LEFT across SUV lane: min_x={max_west_x:.2f}")
+
+        # 3) 被外部顶推 (pos_speed - abs_v >= 1.2) 时：RECOVER_REV 立刻退出回前进，且 REAR_GUARD 即使 moved>=0.35 也必须给足 1.5s 冷却
+        t3_push = FunctionZoneTask(sd3, vis)
+        t3_push._init_orbit_ring(-15.5, 5.0, math.pi / 2)
+        t3_push.entered_loop = True
+        t3_push.phase = "RECOVER_REV"
+        t3_push.rev_origin = (-15.5, 4.4)
+        t3_push.rev_start_t = 41.0
+        t3_push.rev_steer = 0.85
+        t3_push.rev_return_phase = "PATROL_RING"
+        ch_p = VLAChassis()
+        ch_p.pos_speed = 5.4
+        m_p = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=-15.5, pos_y=5.0, ori_z=-90.0),
+            main_vehicle=types.SimpleNamespace(speed=0.4, gear=GearMode.REVERSE),
+            scene_status=types.SimpleNamespace(used_time=41.5, time_limit=120.0, sub_scene_name="fz"),
+            obstacles=[], sensor=types.SimpleNamespace(ego_rgb_cams=[]),
+        )
+        t3_push._step_patrol_body(m_p, {}, {}, ch_p, -15.5, 5.0, math.pi / 2, 0.4, 0.067, 41.5)
+        self.assertEqual(t3_push.phase, "PATROL_RING", "Being pushed must immediately abort RECOVER_REV")
+        self.assertGreaterEqual(t3_push.static_block_cooldown_until, 43.0)
+
+        # REAR_GUARD moved=0.60m >= 0.35m 仍须设置 >=1.5s 冷却防抽搐
+        t3_rg = FunctionZoneTask(sd3, vis)
+        t3_rg._init_orbit_ring(0.0, 0.0, math.pi / 2)
+        t3_rg.entered_loop = True
+        t3_rg.phase = "RECOVER_REV"
+        t3_rg.rev_origin = (0.0, 0.6)
+        t3_rg.rev_start_t = 50.0
+        t3_rg.rev_steer = 0.0
+        t3_rg.rev_return_phase = "PATROL_RING"
+        t3_rg.tracks.append(_PatrolTrack(track_id=88, x=0.0, y=-2.0, seen_frames=5, near_hits=5, min_dist_m=2.0, last_seen_t=50.5))
+        ch_rg = VLAChassis()
+        ch_rg.pos_speed = 0.3
+        m_rg = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=0.0, pos_y=0.0, ori_z=-90.0),
+            main_vehicle=types.SimpleNamespace(speed=-0.2, gear=GearMode.REVERSE),
+            scene_status=types.SimpleNamespace(used_time=50.5, time_limit=120.0, sub_scene_name="fz"),
+            obstacles=[], sensor=types.SimpleNamespace(ego_rgb_cams=[]),
+        )
+        t3_rg._step_patrol_body(m_rg, {}, {}, ch_rg, 0.0, 0.0, math.pi / 2, -0.2, 0.067, 50.5)
+        self.assertEqual(t3_rg.phase, "PATROL_RING")
+        self.assertGreaterEqual(t3_rg.static_block_cooldown_until, 51.9, "REAR_GUARD must enforce >=1.5s cooldown even when moved>=0.35m")
+
+        # 4) 被顶出功能区北界外 (y=28.1 > 25.0) 时，无论车头朝外倒回还是车头朝内开回，均不再被边界死锁
+        t3_oob = FunctionZoneTask(sd3, vis)
+        t3_oob._init_orbit_ring(-13.5, 13.5, math.pi / 2)
+        t3_oob.entered_loop = True
+        # 4a) 车头朝西北出界 (yaw=110°)，车尾朝区内 -> _reverse_arc_clearance 放行倒回且 RECOVER_REV 不误触发 REAR_GUARD
+        oob_arc = t3_oob._reverse_arc_clearance(
+            -16.6, 28.1, math.radians(110.0), 0.0, 1.2,
+            static_cars=[], moving_cars=[], bounds_rect=t3_oob.bounds_rect,
+        )
+        self.assertGreaterEqual(oob_arc, 0.20, f"Out-of-bounds inward reverse must be allowed, got {oob_arc:.2f}")
+        t3_oob.phase = "RECOVER_REV"
+        t3_oob.rev_origin = (-16.6, 28.1)
+        t3_oob.rev_start_t = 60.0
+        t3_oob.rev_steer = 0.0
+        t3_oob.rev_return_phase = "PATROL_RING"
+        ch_oob = VLAChassis()
+        ch_oob.pos_speed = 0.1
+        m_oob = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=-16.6, pos_y=28.1, ori_z=-110.0),
+            main_vehicle=types.SimpleNamespace(speed=-0.1, gear=GearMode.REVERSE),
+            scene_status=types.SimpleNamespace(used_time=61.0, time_limit=120.0, sub_scene_name="fz"),
+            obstacles=[], sensor=types.SimpleNamespace(ego_rgb_cams=[]),
+        )
+        t3_oob._step_patrol_body(m_oob, {}, {}, ch_oob, -16.6, 28.1, math.radians(110.0), -0.1, 0.067, 61.0)
+        self.assertEqual(t3_oob.phase, "RECOVER_REV", "Inward reverse from outside zone must NOT be killed by REAR_GUARD")
+        # 4b) 车头朝南 (yaw=-70°) 在界外 -> follow_rollout 必须给出可行内回前向弧而非 static_blocked
+        ch_oob_f = VLAChassis()
+        m_oob_f = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=-16.6, pos_y=28.1, ori_z=70.0),
+            main_vehicle=types.SimpleNamespace(speed=0.0, gear=GearMode.DRIVE),
+            scene_status=types.SimpleNamespace(used_time=62.0, time_limit=120.0, sub_scene_name="fz"),
+        )
+        _, info_oob_f = ch_oob_f.follow_rollout(
+            m_oob_f, -16.6, 28.1, math.radians(-70.0), 0.0, 0.067,
+            goal_xy=(-13.5, 13.5), goal_yaw=None,
+            avoid_rects=[], static_cars=[], moving_cars=[],
+            v_max=2.5, bounds_rect=t3_oob.bounds_rect,
+        )
+        self.assertFalse(info_oob_f["static_blocked"], "Out-of-bounds ego facing back into zone must drive inward, not deadlock")
+
+        # 5) 远距 20.3 m 静态车急转投影漂移 3.7 m / 4 帧（EP1 tid=7）绝不误判移动也不触发误翻环，同时真实 READ_RULES 入口快车仍稳锁 CW
+        t2_far = ParkingViolationTask(sd2, vis)
+        t2_far._init_orbit_ring(13.0, 8.5, math.radians(35.0), preferred_dir="CCW")
+        for k in range(4):
+            tk = 12.0 + k * 0.42
+            t2_far._ingest_snapshot(
+                PatrolSnapshot(tk, 13.0 + k * 1.1, 8.5 + k * 0.5, math.radians(35.0 - 6.0 * k), [
+                    PatrolItem("0", "vehicle", 0.9, (19.7 + k * 1.15, 28.1 + k * 0.60), "unknown", dist_m=20.3)
+                ]),
+                13.0 + k * 1.1, 8.5 + k * 0.5, math.radians(35.0 - 6.0 * k), now_t=tk,
+            )
+        self.assertFalse(t2_far.tracks[0].is_moving(), "4-frame 20.3m yaw-lag drift must NOT trigger TRACK_MOVING")
+        self.assertEqual(t2_far.flow_votes_cw, 0.0, "Far >17.5m drift must NOT accumulate CW flow votes")
+
+        t3_rr_flow = FunctionZoneTask(sd3, vis)
+        for k in range(7):
+            tk = 0.5 + k * 0.35
+            sy = 14.0 - 5.2 * (k * 0.35)
+            d_k = math.hypot(25.2 - 34.6, sy - (-4.05))
+            t3_rr_flow._ingest_snapshot(
+                PatrolSnapshot(tk, 34.6, -4.05, math.pi, [
+                    PatrolItem("0", "vehicle", 0.92, (25.2, sy), "gray", dist_m=d_k)
+                ]),
+                34.6, -4.05, math.pi, now_t=tk,
+            )
+        self.assertEqual(t3_rr_flow._detected_flow_dir(), "CW", "Real READ_RULES CW SUV approaching from 20m->11m must still detect CW")
+
+    def test_retest4_moving_latch_steady_far_flow_rear_ttc_and_ocr_single_hit(self):
+        """回归复测三根因：移动车多相机跳变/过弯不断闩且拒吸邻车贴纸、稳态开局 20.4m 早翻环恢复、同速跟车不惊逃左冲、单帧弱/疑号拒锁与复核。"""
+        _, sd2 = _load_dump_static("停车区违规检测任务")
+        _, sd3 = _load_dump_static("功能区合规检测任务")
+        vis = types.SimpleNamespace(
+            ready=True, pop_patrol=lambda: None, pop_plate_hits=lambda: [],
+            submit_patrol=lambda *a, **kw: True, pop_sign=lambda: None,
+            submit_sign=lambda *a, **kw: False,
+        )
+
+        # 1) 5.8m/s 移动 SUV 在多相机 ±1.7m 接地点跳变 + 90° 过弯期间严禁熄火，且拒吸邻近停放车 B-05 贴纸，停稳 1.8s 后再解闩
+        t3_lt = FunctionZoneTask(sd3, vis)
+        for k in range(4):
+            tk = 36.5 + k * 0.25
+            sy = -18.0 + 5.8 * (k * 0.25)
+            t3_lt._ingest_snapshot(
+                PatrolSnapshot(tk, -14.2, -7.0 + 0.4 * k, math.radians(105.0), [
+                    PatrolItem("3", "vehicle", 0.90, (-16.2, sy), "gray", dist_m=max(4.0, -7.0 - sy))
+                ]),
+                -14.2, -7.0 + 0.4 * k, math.radians(105.0), now_t=tk,
+            )
+        tr_suv = t3_lt.tracks[0]
+        self.assertTrue(tr_suv.moving_latched and tr_suv.is_moving(), "5.8m/s SUV must latch moving within 4 frames")
+        # 模拟 cam3 <-> cam1 交替 ±1.7m 跳变 + 拐入北边 90° 弧线
+        cur_x, cur_y = -16.2, -13.6
+        for k in range(12):
+            tk = 37.5 + k * 0.22
+            if k < 6:
+                cur_y += 5.8 * 0.22
+            else:
+                cur_x += 5.8 * 0.22
+            cam_jump = 1.7 if (k % 2 == 0) else -1.7
+            cam_id = "1" if (k % 2 == 0) else "3"
+            t3_lt._ingest_snapshot(
+                PatrolSnapshot(tk, -14.2, -5.0 + 0.3 * k, math.radians(95.0), [
+                    PatrolItem(cam_id, "vehicle", 0.88, (cur_x, cur_y + cam_jump), "gray", dist_m=6.0)
+                ]),
+                -14.2, -5.0 + 0.3 * k, math.radians(95.0), now_t=tk,
+            )
+            self.assertTrue(tr_suv.is_moving(), f"Latched SUV must NOT flicker off at multi-cam handoff k={k}")
+        # 邻近停放红车 B-05 贴纸绝不能污染已闩锁移动轨
+        t3_lt._ingest_plate_hits([PlateReadHit(40.3, (tr_suv.x + 0.5, tr_suv.y), "B-05", 0.95, 57, -14.0, 0.0, "vehicle", "red")])
+        self.assertTrue(tr_suv.is_moving(), "Latched moving track must ignore nearby parked plate hit")
+        self.assertEqual(len(tr_suv.id_votes), 0)
+        # 真正原地停稳 >=1.6s 后平滑解闩
+        stop_x, stop_y = tr_suv.x, tr_suv.y
+        for k in range(10):
+            tk = 40.6 + k * 0.22
+            t3_lt._ingest_snapshot(
+                PatrolSnapshot(tk, -14.0, 0.0, math.radians(90.0), [
+                    PatrolItem("0", "vehicle", 0.90, (stop_x, stop_y), "gray", dist_m=8.0)
+                ]),
+                -14.0, 0.0, math.radians(90.0), now_t=tk,
+            )
+        self.assertFalse(tr_suv.moving_latched, "Truly stationary track for >1.6s should unlatch")
+
+        # 2) 稳态开局 20.4m 顺时针 SUV (停车区三 t=1.5~1.8s) 4 帧即识动并在 entered=False 完成早翻环；急转 2 帧静态跳变不误报
+        t2_early = ParkingViolationTask(sd2, vis)
+        t2_early._init_orbit_ring(-0.15, 0.0, 0.0, preferred_dir="CCW")
+        for k in range(6):
+            tk = 0.25 + k * 0.38
+            sy = 17.0 + 3.6 * (k * 0.38)
+            d_k = math.hypot(11.1 - (-0.15), sy)
+            t2_early._ingest_snapshot(
+                PatrolSnapshot(tk, -0.15, 0.0, 0.0, [
+                    PatrolItem("0", "vehicle", 0.90, (11.1, sy), "gray", dist_m=d_k)
+                ]),
+                -0.15, 0.0, 0.0, now_t=tk,
+            )
+            if k == 3:
+                self.assertTrue(t2_early.tracks[0].is_moving(), "Steady-ego 20.4m real CW SUV at spawn must trigger TRACK_MOVING by frame 4")
+        t2_early._maybe_flip_loop_coflow(-0.15, 0.0, 0.0)
+        self.assertEqual(t2_early.loop_dir, "CW", "Spawn-time 20.4m CW SUV must trigger pre-entry COFLOW_FLIP")
+
+        # 静态急转 2 帧跳变 1.8m (L42358) 与原地长寿静车来回微漂均不触发 TRACK_MOVING
+        t3_turn = FunctionZoneTask(sd3, vis)
+        t3_turn._ingest_snapshot(
+            PatrolSnapshot(83.06, 9.75, -16.03, math.radians(-86.3), [
+                PatrolItem("1", "tricycle", 0.88, (18.3, -4.4), "yellow", dist_m=14.3)
+            ]),
+            9.75, -16.03, math.radians(-86.3), now_t=83.06,
+        )
+        t3_turn._ingest_snapshot(
+            PatrolSnapshot(83.53, 9.97, -16.41, math.radians(-79.6), [
+                PatrolItem("1", "tricycle", 0.88, (18.9, -2.7), "yellow", dist_m=14.3)
+            ]),
+            9.97, -16.41, math.radians(-79.6), now_t=83.53,
+        )
+        self.assertFalse(t3_turn.tracks[0].is_moving(), "2-frame sharp-turn jump must NOT trigger TRACK_MOVING")
+
+        # 3) 停车区北边同速跟车 (2.8m/s 在 7.5m 后，自车 2.1m/s) 不误触 rear_threat 左冲出界，继续右转进弯；真快车 (5.6m/s) 仍激活 rear_threat
+        t2_nr = ParkingViolationTask(sd2, vis)
+        ch_nr = VLAChassis()
+        m_nr = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=28.9, pos_y=37.6, ori_z=-5.0),
+            main_vehicle=types.SimpleNamespace(speed=2.10, gear=GearMode.DRIVE),
+            scene_status=types.SimpleNamespace(used_time=73.5, time_limit=120.0, sub_scene_name="ip3"),
+        )
+        ch_nr.update_kinematics(m_nr)
+        vc_same, info_same = ch_nr.follow_rollout(
+            m_nr, 28.9, 37.6, math.radians(5.0), 2.10, 0.067,
+            goal_xy=(33.5, 35.2), goal_yaw=math.radians(-35.0),
+            avoid_rects=[], static_cars=[],
+            moving_cars=[(21.4, 37.1, 2.8, 0.0, 2.2)],
+            v_max=2.7, bounds_rect=None, zone_rect=t2_nr.target_rect,
+        )
+        self.assertFalse(info_same["rear_threat"], "2.8m/s same-speed follower 7.5m behind must NOT trigger rear_threat panic")
+        self.assertGreater(vc_same.steering, 0.0, "Ego must keep turning right into NE corner instead of swerving left out of zone")
+
+        ch_fast = VLAChassis()
+        ch_fast.update_kinematics(m_nr)
+        _, info_fast = ch_fast.follow_rollout(
+            m_nr, 28.9, 37.6, math.radians(5.0), 1.80, 0.067,
+            goal_xy=(33.5, 37.6), goal_yaw=0.0,
+            avoid_rects=[], static_cars=[],
+            moving_cars=[(18.0, 37.4, 5.6, 0.0, 2.2)],
+            v_max=2.7, bounds_rect=None, zone_rect=t2_nr.target_rect,
+        )
+        self.assertTrue(info_fast["rear_threat"], "5.6m/s fast rear chaser must trigger rear_threat")
+
+        # 4) OCR 单帧门限与复核：B-92 (0.82/45) 拒锁；B-08 (0.90/61) 必入 verify=True 复核；高置信 0.96/61 无需浪费复核
+        self.assertFalse(_is_sticker_confirmed(1, 0.82, 45), "Single weak hit 0.82/45 (B-92) must NOT lock")
+        t2_oc = ParkingViolationTask(sd2, vis)
+        t2_oc._init_orbit_ring(-0.15, 0.0, 0.0)
+        t2_oc._ingest_plate_hits([PlateReadHit(25.0, (38.5, 14.2), "B-08", 0.90, 61, 32.0, 17.8, "vehicle", "red")])
+        self.assertTrue(t2_oc._pick_next_chase(32.0, 17.8, 0.0), "Single-hit 0.90/61 must be queued for verify=True chase")
+        self.assertTrue(t2_oc.chase_verify_mode)
+        t2_hi = ParkingViolationTask(sd2, vis)
+        t2_hi._init_orbit_ring(-0.15, 0.0, 0.0)
+        t2_hi._ingest_plate_hits([PlateReadHit(25.0, (38.5, 14.2), "B-05", 0.96, 61, 32.0, 17.8, "vehicle", "red")])
+        self.assertFalse(t2_hi._pick_next_chase(32.0, 17.8, 0.0), "Clean single-hit 0.96/61 should not trigger extra verify chase")
+
+    def test_retest5_barrier_reclass_reverse_side_escape_and_fast_patrol(self):
+        """回归 15:27 实测录屏根因：红水马按物理顶高+外观从 vehicle 纠偏为 barrier 杜绝追水马不交卷、贴侧车倒车远离不 2cm 秒退、直道 14~15km/h 提速且过弯自动压速。"""
+        _, sd3 = _load_dump_static("功能区合规检测任务")
+        vis = types.SimpleNamespace(
+            ready=True, pop_patrol=lambda: None, pop_plate_hits=lambda: [],
+            submit_patrol=lambda *a, **kw: True, pop_sign=lambda: None,
+            submit_sign=lambda *a, **kw: False,
+        )
+        cam_stub = types.SimpleNamespace(
+            position=types.SimpleNamespace(x=1.67, y=0.0, z=1.91),
+            orientation=types.SimpleNamespace(ori_x=0.0, ori_y=0.0, ori_z=0.0),
+            intrinsic_matrix=[123.17, 0.0, 320.0, 0.0, 123.17, 240.0, 0.0, 0.0, 1.0],
+        )
+
+        # 1) 单目针孔物理顶高 + 纯红无暗区：低矮纯红水马 (H_top≈0.90m) 必重判为 barrier，真实红车 (H_top≈1.65m 含车窗/轮胎暗区) 严禁误伤
+        img = np.full((480, 640, 3), (200, 140, 120), dtype=np.uint8)
+        # 合成纯红水马 (y1=272, y2=300 -> H_top = 1.91 * 28 / 60 = 0.89m)
+        img[272:300, 260:312] = (20, 25, 220)
+        self.assertTrue(is_road_barrier_box(img, (260, 272, 312, 300), cam_stub), "Low solid red barrier must be reclassified")
+        # 合成真实红车 (y1=248, y2=320 -> H_top = 1.91 * 72 / 80 = 1.72m，且含深色车窗与车轮)
+        img[248:320, 400:520] = (25, 30, 210)
+        img[255:278, 420:500] = (45, 45, 45)
+        img[300:320, 412:436] = (30, 30, 30)
+        img[300:320, 484:508] = (30, 30, 30)
+        self.assertFalse(is_road_barrier_box(img, (400, 248, 520, 320), cam_stub), "Real full-height red car must NOT be reclassified")
+
+        # 真实探针截图回归（存在则实测）
+        p_bar = ROOT / "logs" / "manual_probe" / "20261213_020754_sub-vla_ZoneComplianceCheck_03-1" / "t032006.jpg"
+        if p_bar.exists():
+            g = cv2.imread(str(p_bar))
+            q3 = cv2.resize(g[240:480, 320:640], (640, 480))
+            det_v = VLADetector()
+            vboxes = [d for d in det_v.detect(q3) if d.cls_name == "vehicle" and classify_body_color(q3, (d.x1, d.y1, d.x2, d.y2)) == "red"]
+            self.assertTrue(any(is_road_barrier_box(q3, (d.x1, d.y1, d.x2, d.y2), cam_stub) for d in vboxes), "Real probe red water barrier must be caught")
+
+        # 确认水马后清除同位残留无牌轨且不触发追车
+        t3_bar = FunctionZoneTask(sd3, vis)
+        t3_bar._init_orbit_ring(34.6, -4.05, math.pi, preferred_dir="CW")
+        for k in range(3):
+            tk = 10.0 + k * 0.25
+            t3_bar._ingest_snapshot(
+                PatrolSnapshot(tk, 16.0, -4.0, math.radians(-90.0), [
+                    PatrolItem("0", "vehicle", 0.72, (19.7, -6.5), "red", dist_m=4.5)
+                ]),
+                16.0, -4.0, math.radians(-90.0), now_t=tk,
+            )
+        for k in range(2):
+            tk = 11.0 + k * 0.25
+            t3_bar._ingest_snapshot(
+                PatrolSnapshot(tk, 16.0, -4.0, math.radians(-90.0), [
+                    PatrolItem("0", "barrier", 0.80, (19.5, -6.4), "red", dist_m=4.3)
+                ]),
+                16.0, -4.0, math.radians(-90.0), now_t=tk,
+            )
+        self.assertFalse(t3_bar._pick_next_chase(15.0, -3.5, math.radians(-90.0)), "Confirmed barrier must NOT trigger CHASE_CAR")
+        t3_bar._prune_stale_tracks(12.0, ego_x=15.0, ego_y=-3.5)
+        self.assertEqual(len(t3_bar.tracks), 0, "Lingering unplated vehicle track overlapping confirmed barrier must be pruned")
+
+        # 2) 贴侧停放车 C-02 (18.0, 0.6, r=1.6) 倒车远离时允许脱困，正后方真有障仍硬拦
+        t3_rev = FunctionZoneTask(sd3, vis)
+        t3_rev._init_orbit_ring(34.6, -4.05, math.pi, preferred_dir="CW")
+        clr_away = t3_rev._reverse_arc_clearance(
+            15.40, 0.45, math.radians(-71.8), -0.84, 1.2,
+            static_cars=[(18.0, 0.6, 1.6)], moving_cars=[], bounds_rect=t3_rev.bounds_rect,
+        )
+        self.assertGreaterEqual(clr_away, 0.20, "Reversing away from side-grazed car C-02 must NOT abort at 2cm")
+        clr_hit_rear = t3_rev._reverse_arc_clearance(
+            15.40, 0.45, math.radians(-71.8), -0.84, 1.2,
+            static_cars=[(18.0, 0.6, 1.6), (14.4, 3.1, 1.6)], moving_cars=[], bounds_rect=t3_rev.bounds_rect,
+        )
+        self.assertLess(clr_hit_rear, 0.10, "Real static obstacle behind ego must still trigger rear guard")
+
+        # 3) 直道巡检目标速提到 ~13.3 km/h (3.65/3.70 m/s) 且无制动阻滞，入弯时仍由曲率包络主动压速
+        self.assertGreaterEqual(PATROL_V_ZONE, 3.65)
+        self.assertGreaterEqual(PATROL_V_RING, 3.60)
+        ch_sp = VLAChassis()
+        ch_sp.broke_static = True
+        ch_sp.break_calibrated = True
+        ch_sp.scene_thr_scale = 0.56
+        m_str = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=0.0, pos_y=-14.5, ori_z=180.0),
+            main_vehicle=types.SimpleNamespace(speed=3.10, gear=GearMode.DRIVE),
+            scene_status=types.SimpleNamespace(used_time=28.0, time_limit=120.0, sub_scene_name="zc3"),
+        )
+        ch_sp.update_kinematics(m_str)
+        vc_str, _ = ch_sp.follow_rollout(
+            m_str, 0.0, -14.5, math.pi, 3.10, 0.067,
+            goal_xy=(-10.0, -14.5), goal_yaw=math.pi,
+            avoid_rects=[], static_cars=[], moving_cars=[],
+            v_max=PATROL_V_ZONE, bounds_rect=t3_rev.bounds_rect, zone_rect=t3_rev.target_rect,
+        )
+        self.assertGreater(vc_str.throttle, 0.0, "Straight at 3.1 m/s must keep accelerating toward 3.70 m/s")
+        self.assertEqual(vc_str.brake, 0.0)
+        # 90° 弯角高速进入必须自动松油制动压速，严防高速硬劈弯搓胎超限
+        vc_turn, _ = ch_sp.follow_rollout(
+            m_str, -11.0, -14.5, math.pi, 3.50, 0.067,
+            goal_xy=(-14.5, -7.0), goal_yaw=math.radians(90.0),
+            avoid_rects=[], static_cars=[], moving_cars=[],
+            v_max=PATROL_V_ZONE, bounds_rect=t3_rev.bounds_rect, zone_rect=t3_rev.target_rect,
+        )
+        self.assertLessEqual(vc_turn.throttle, 0.005, "Approaching sharp 90-deg corner at 3.5 m/s must trim throttle / decelerate")
+
+    def test_retest6_inward_rear_evasion_barrier_flicker_chase_bounds_and_vel_y(self):
+        """回归 EP2~EP4 实测根因：已确认水马位置入轨前拦截无牌闪烁框、后追侧逃优先向内且限舵防失速、禁追区外鬼影、pose_gnss.vel_y 零延迟侧推与侧滑闭环。"""
+        _, sd3 = _load_dump_static("功能区合规检测任务")
+        vis = types.SimpleNamespace(
+            ready=True, pop_patrol=lambda: None, pop_plate_hits=lambda: [],
+            submit_patrol=lambda *a, **kw: True, pop_sign=lambda: None,
+            submit_sign=lambda *a, **kw: False,
+        )
+
+        # 1) 已确认红水马 (-12.5, 3.0) 位置后续若再出现无牌 vehicle/tricycle 误检，入轨前直接拦截不生成闪烁假车轨
+        t3_bf = FunctionZoneTask(sd3, vis)
+        t3_bf._init_orbit_ring(34.6, -4.05, math.pi, preferred_dir="CW")
+        for k in range(2):
+            t3_bf._ingest_snapshot(
+                PatrolSnapshot(35.0 + 0.2 * k, -16.3, 1.0, math.pi / 2, [
+                    PatrolItem("0", "barrier", 0.80, (-12.5, 3.0), "red", dist_m=4.5)
+                ]),
+                -16.3, 1.0, math.pi / 2, now_t=35.0 + 0.2 * k,
+            )
+        t3_bf._ingest_snapshot(
+            PatrolSnapshot(35.6, -16.3, 1.5, math.pi / 2, [
+                PatrolItem("0", "vehicle", 0.65, (-12.6, 3.1), "red", dist_m=4.3),
+                PatrolItem("0", "tricycle", 0.60, (-12.4, 2.9), "red", dist_m=4.4),
+            ]),
+            -16.3, 1.5, math.pi / 2, now_t=35.6,
+        )
+        self.assertEqual(len(t3_bf.tracks), 0, "Confirmed barrier must block flickering unplated vehicle/tricycle tracks")
+
+        # 2) EP2/EP3 西边闭环场景：6.1m/s SUV 从正后方 (-16.4,-10.8) 沿外道直追 + 右侧仅有真实 1.05m 水马 -> 必须向右(内场)躲让、限舵<=0.75不失速且 0 碰撞
+        ch_ev = VLAChassis()
+        ch_ev.broke_static = True
+        ch_ev.break_calibrated = True
+        ch_ev.scene_thr_scale = 0.56
+        ex, ey, eyaw, ev = -16.3, 2.5, math.radians(88.0), 2.20
+        sx, sy = -16.4, -10.8
+        saw_rear, max_str_ev, min_v_ev, min_x_ev, min_d_ev = False, 0.0, 99.0, ex, 99.0
+        for step_i in range(36):
+            dt_s = 0.067
+            m_ev = types.SimpleNamespace(
+                pose_gnss=types.SimpleNamespace(pos_x=ex, pos_y=ey, ori_z=-math.degrees(eyaw), vel_y=0.0),
+                main_vehicle=types.SimpleNamespace(speed=ev, gear=GearMode.DRIVE),
+                scene_status=types.SimpleNamespace(used_time=38.7 + step_i * dt_s, time_limit=120.0, sub_scene_name="zc3"),
+            )
+            ch_ev.update_kinematics(m_ev)
+            vc_ev, info_ev = ch_ev.follow_rollout(
+                m_ev, ex, ey, eyaw, ev, dt_s,
+                goal_xy=(-13.5, 11.0), goal_yaw=math.radians(90.0),
+                avoid_rects=[], static_cars=[(-12.5, 3.0, 1.05)],
+                moving_cars=[(sx, sy, 0.0, 6.1, 2.2)],
+                v_max=PATROL_V_ZONE, bounds_rect=t3_bf.bounds_rect, zone_rect=t3_bf.target_rect,
+            )
+            if info_ev["rear_threat"]:
+                saw_rear = True
+                max_str_ev = max(max_str_ev, abs(vc_ev.steering))
+            drag = 0.28 + 0.65 * (abs(vc_ev.steering) ** 2)
+            a_sim = vc_ev.throttle * 310.0 - drag - 0.08 * ev - vc_ev.brake * 40.0
+            ev = max(0.0, min(4.75, ev + a_sim * dt_s))
+            eyaw = wrap_pi(eyaw + ev * (-(vc_ev.steering * 0.704) / 2.85) * dt_s)
+            ex += ev * math.cos(eyaw) * dt_s
+            ey += ev * math.sin(eyaw) * dt_s
+            sy += 6.1 * dt_s
+            min_v_ev = min(min_v_ev, ev)
+            min_x_ev = min(min_x_ev, ex)
+            min_d_ev = min(min_d_ev, math.hypot(ex - sx, ey - sy))
+        self.assertTrue(saw_rear, "6.1m/s rear SUV must trigger rear_threat")
+        self.assertGreater(ex, -14.5, f"Ego must evade RIGHT/inward into open plaza, end_x={ex:.2f}")
+        self.assertGreater(min_x_ev, -16.6, f"Ego must NOT swerve outward toward West wall/SUV lane, min_x={min_x_ev:.2f}")
+        self.assertLessEqual(max_str_ev, 0.75, f"Rear-threat steer must stay <=0.75 to avoid full-lock stall: {max_str_ev:.2f}")
+        self.assertGreaterEqual(min_v_ev, 1.75, f"Ego must maintain speed while clearing rear chaser: min_v={min_v_ev:.2f}")
+        self.assertGreaterEqual(min_d_ev, 3.20, f"Closed-loop EP2 rear-chaser evasion must stay collision-free: min_d={min_d_ev:.2f}m")
+
+        # 3) EP3 区外鬼影 (24.1, 26.0) 严禁触发追车
+        t3_oob = FunctionZoneTask(sd3, vis)
+        t3_oob._init_orbit_ring(34.6, -4.05, math.pi, preferred_dir="CW")
+        t3_oob._ingest_plate_hits([PlateReadHit(67.0, (24.1, 26.0), "C-06", 0.80, 26, 14.7, 4.4, "vehicle", "orange")])
+        self.assertFalse(t3_oob._pick_next_chase(14.7, -0.8, math.radians(-89.0)), "Out-of-bounds ghost (24.1,26.0) must NOT trigger chase")
+
+        # 4) pose_gnss.vel_y 零延迟识别侧撞顶推 + 侧滑时不计 still_sec + 过弯大侧滑主动压速
+        ch_vy = VLAChassis()
+        m_push = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=-17.5, pos_y=7.5, ori_z=-90.0, vel_y=1.15),
+            main_vehicle=types.SimpleNamespace(speed=0.01, gear=GearMode.DRIVE),
+            scene_status=types.SimpleNamespace(used_time=41.0, time_limit=120.0, sub_scene_name="zc3"),
+        )
+        ch_vy.update_kinematics(m_push)
+        self.assertTrue(ch_vy.is_being_pushed(0.01), "Instantaneous |vel_y|=1.15 must detect side-push on frame 0")
+        self.assertEqual(ch_vy.still_sec, 0.0, "Side-sliding vehicle must NOT accumulate still_sec for gear shift")
+
+        # 过弯侧滑 |vel_y|=0.95 时目标油门/车速须低于无侧滑过弯
+        ch_grip = VLAChassis()
+        ch_slip = VLAChassis()
+        for ch_x in (ch_grip, ch_slip):
+            ch_x.broke_static = True
+            ch_x.break_calibrated = True
+            ch_x.scene_thr_scale = 0.56
+            ch_x.steer = 0.45
+        m_grip = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=10.0, pos_y=13.5, ori_z=25.0, vel_y=0.05),
+            main_vehicle=types.SimpleNamespace(speed=2.30, gear=GearMode.DRIVE),
+            scene_status=types.SimpleNamespace(used_time=49.0, time_limit=120.0, sub_scene_name="zc3"),
+        )
+        m_slip = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=10.0, pos_y=13.5, ori_z=25.0, vel_y=0.95),
+            main_vehicle=types.SimpleNamespace(speed=2.30, gear=GearMode.DRIVE),
+            scene_status=types.SimpleNamespace(used_time=49.0, time_limit=120.0, sub_scene_name="zc3"),
+        )
+        ch_grip.update_kinematics(m_grip)
+        ch_slip.update_kinematics(m_slip)
+        vc_grip, _ = ch_grip.follow_rollout(
+            m_grip, 10.0, 13.5, math.radians(-25.0), 2.30, 0.067,
+            goal_xy=(13.5, 8.0), goal_yaw=math.radians(-70.0),
+            avoid_rects=[], static_cars=[], moving_cars=[],
+            v_max=PATROL_V_ZONE, bounds_rect=t3_bf.bounds_rect, zone_rect=t3_bf.target_rect,
+        )
+        vc_slip, _ = ch_slip.follow_rollout(
+            m_slip, 10.0, 13.5, math.radians(-25.0), 2.30, 0.067,
+            goal_xy=(13.5, 8.0), goal_yaw=math.radians(-70.0),
+            avoid_rects=[], static_cars=[], moving_cars=[],
+            v_max=PATROL_V_ZONE, bounds_rect=t3_bf.bounds_rect, zone_rect=t3_bf.target_rect,
+        )
+        self.assertGreater(vc_slip.brake, vc_grip.brake, "High corner sideslip |vel_y|=0.95 must actively trim speed")
+
+    def test_retest7_side_cam_coco_turn_priority_smooth_corners_and_oblique_yield(self):
+        """回归最新 4 局东北角盲区+低弯速被撞根因：动态转弯外侧相机 40% 提频、全向侧摄 COCO 补盲、大圆角顺滑高速过弯、斜向高速切入车提前走廊外礼让。"""
+        import threading
+        from vla_vision import Detection
+
+        _, sd3 = _load_dump_static("功能区合规检测任务")
+
+        # 1) 动态场景转弯时 submit_patrol 按 priority_side 将外侧来车相机与 cam3 各提频至 40%（直行/静态不变）
+        dummy_w = object.__new__(AsyncVisionWorker)
+        dummy_w._lock = threading.Lock()
+        dummy_w._det_event = threading.Event()
+        dummy_w.ready = True
+        dummy_w.det_busy = False
+        dummy_w._rr_idx = 0
+        dummy_w._pending_det = None
+        dummy_img = np.zeros((16, 16, 3), dtype=np.uint8)
+        cams = {c: dummy_img for c in ("0", "1", "2", "3")}
+        picks_r, picks_l = [], []
+        for _ in range(10):
+            dummy_w.det_busy = False
+            self.assertTrue(dummy_w.submit_patrol(cams, {}, 0.0, 0.0, 0.0, rear_priority=True, priority_side="2"))
+            picks_r.append(sorted(dummy_w._pending_det[1].keys()))
+        self.assertEqual(sum("2" in p for p in picks_r), 4, f"Right turn must poll outside cam2 40%: {picks_r}")
+        self.assertEqual(sum("3" in p for p in picks_r), 4, f"Right turn must keep cam3 40%: {picks_r}")
+        self.assertEqual(sum("1" in p for p in picks_r), 2, f"Right turn must not starve cam1: {picks_r}")
+        dummy_w._rr_idx = 0
+        for _ in range(10):
+            dummy_w.det_busy = False
+            self.assertTrue(dummy_w.submit_patrol(cams, {}, 0.0, 0.0, 0.0, rear_priority=True, priority_side="1"))
+            picks_l.append(sorted(dummy_w._pending_det[1].keys()))
+        self.assertEqual(sum("1" in p for p in picks_l), 4, f"Left turn must poll outside cam1 40%: {picks_l}")
+        self.assertEqual(sum("3" in p for p in picks_l), 4, f"Left turn must keep cam3 40%: {picks_l}")
+
+        # _poll_patrol_vision 自动根据转弯舵向映射外侧来车相机（右转 steer>=0.15 -> cam2，左转 steer<=-0.15 -> cam1）
+        seen_kw = []
+
+        def _cap_submit(*a, **kw):
+            seen_kw.append((kw.get("rear_priority"), kw.get("priority_side")))
+            return True
+
+        vis_cap = types.SimpleNamespace(
+            ready=True, pop_patrol=lambda: None, pop_plate_hits=lambda: [],
+            submit_patrol=_cap_submit, pop_sign=lambda: None, submit_sign=lambda *a, **kw: False,
+        )
+        t3_p = FunctionZoneTask(sd3, vis_cap)
+        t3_p.flow_votes_cw = 10.0
+        t3_p.last_vision_req_t = -9.0
+        t3_p._poll_patrol_vision(cams, {}, 8.0, 13.5, -0.3, 1.0, steer=0.35)
+        t3_p.last_vision_req_t = -9.0
+        t3_p._poll_patrol_vision(cams, {}, 8.0, 13.5, 0.3, 2.0, steer=-0.35)
+        t3_p.last_vision_req_t = -9.0
+        t3_p._poll_patrol_vision(cams, {}, 8.0, 13.5, 0.0, 3.0, steer=0.05)
+        self.assertEqual(seen_kw, [(True, "2"), (True, "1"), (True, None)])
+
+        # 2) 侧摄 COCO 补盲：主模型漏检 cam2 深色移动 SUV 时，coco_cams 全四路补盲必须检出并反投影入轨
+        w_coco = object.__new__(AsyncVisionWorker)
+        w_coco._lock = threading.Lock()
+        w_coco._ocr_event = threading.Event()
+        w_coco._epoch = 0
+        w_coco._pending_ocr_plates = None
+        fake_main = types.SimpleNamespace(detect=lambda img, conf_thres=0.35: [])
+        fake_coco = types.SimpleNamespace(
+            detect=lambda img, conf_thres=0.34: [Detection("vehicle", 0.72, 260, 220, 380, 285)]
+        )
+        cam2_info = types.SimpleNamespace(
+            position=types.SimpleNamespace(x=0.0, y=1.09, z=1.91),
+            orientation=types.SimpleNamespace(ori_x=0.0, ori_y=0.0, ori_z=270.0),
+            intrinsic_matrix=[184.752075, 0.0, 320.0, 0.0, 138.564056, 240.0, 0.0, 0.0, 1.0],
+        )
+        blank = np.full((480, 640, 3), 120, dtype=np.uint8)
+        snap_side = w_coco._run_fast_detect(
+            fake_main, {"2": blank}, {"2": cam2_info}, 10.0, 13.5, math.radians(-20.0), [],
+            queue_ocr=False, epoch=0, coco_detector=fake_coco, coco_cams={"0", "1", "2", "3"},
+        )
+        self.assertEqual(len(snap_side.items), 1, "Side camera cam2 must rescue dark SUV via COCO when main detector misses")
+        self.assertEqual(snap_side.items[0].cam_id, "2")
+        self.assertEqual(snap_side.items[0].cls_name, "vehicle")
+
+        # 3) 大圆角顺滑过弯：50×50 功能区东北角空场过弯须维持 >=2.05m/s 且最大舵角 <=0.62（杜绝满舵 0.95 搓胎龟速）
+        t3_c = FunctionZoneTask(sd3, vis_cap)
+        t3_c._init_orbit_ring(34.6, -4.05, math.pi, preferred_dir="CW")
+        ch_c = VLAChassis()
+        ch_c.broke_static = True
+        ch_c.break_calibrated = True
+        ch_c.scene_thr_scale = 0.56
+        ch_c.throttle = 0.004
+        ex, ey, eyaw, ev = 2.0, 13.5, 0.0, 3.70
+        min_v_c, max_st_c = 99.0, 0.0
+        for step_i in range(95):
+            dt_s = 0.067
+            m_c = types.SimpleNamespace(
+                pose_gnss=types.SimpleNamespace(pos_x=ex, pos_y=ey, ori_z=-math.degrees(eyaw), vel_y=0.0),
+                main_vehicle=types.SimpleNamespace(speed=ev, gear=GearMode.DRIVE),
+                scene_status=types.SimpleNamespace(used_time=46.0 + step_i * dt_s, time_limit=120.0, sub_scene_name="zc3"),
+            )
+            ch_c.update_kinematics(m_c)
+            idx_c = min(range(len(t3_c.loop_pts)), key=lambda i: (t3_c.loop_pts[i][0] - ex) ** 2 + (t3_c.loop_pts[i][1] - ey) ** 2)
+            la_c = int(round(max(4.2, min(7.6, 4.2 + 0.90 * ev))))
+            ci_c = (idx_c + la_c) % len(t3_c.loop_pts)
+            gx_c, gy_c = t3_c.loop_pts[ci_c]
+            p0_c = t3_c.loop_pts[(ci_c - 1) % len(t3_c.loop_pts)]
+            p1_c = t3_c.loop_pts[(ci_c + 1) % len(t3_c.loop_pts)]
+            gyaw_c = math.atan2(p1_c[1] - p0_c[1], p1_c[0] - p0_c[0])
+            vc_c, _ = ch_c.follow_rollout(
+                m_c, ex, ey, eyaw, ev, dt_s, (gx_c, gy_c), gyaw_c,
+                [], [(17.0, 11.0, 1.6)], [], v_max=PATROL_V_ZONE,
+                bounds_rect=t3_c.bounds_rect, zone_rect=t3_c.target_rect,
+            )
+            drag_c = 0.28 + 0.65 * (abs(vc_c.steering) ** 2)
+            ev = max(0.0, min(4.75, ev + (vc_c.throttle * 310.0 - drag_c - 0.08 * ev - vc_c.brake * 40.0) * dt_s))
+            eyaw = wrap_pi(eyaw + ev * (-(vc_c.steering * 0.704) / 2.85) * dt_s)
+            ex += ev * math.cos(eyaw) * dt_s
+            ey += ev * math.sin(eyaw) * dt_s
+            if ey > 4.0 and ex > 8.0:
+                min_v_c = min(min_v_c, ev)
+                max_st_c = max(max_st_c, abs(vc_c.steering))
+        self.assertGreaterEqual(min_v_c, 2.05, f"Smooth large corner must avoid 1.1m/s stall: min_v={min_v_c:.2f}")
+        self.assertLessEqual(max_st_c, 0.62, f"Smooth large corner must avoid full-lock scrub: max_st={max_st_c:.2f}")
+
+        # 4) 东北角 5.7m/s 斜向南下 SUV 多相位闭环回归：全相位提前走廊外礼让或顺畅切离，严禁中途误切后追导致停死在航线里被撞
+        for suv_y0 in (24.0, 30.0, 36.0, 39.0):
+            ch_x = VLAChassis()
+            ch_x.broke_static = True
+            ch_x.break_calibrated = True
+            ch_x.scene_thr_scale = 0.56
+            ch_x.throttle = 0.004
+            ex, ey, eyaw, ev = 5.0, 13.5, 0.0, 3.70
+            sx, sy = 12.2, suv_y0
+            min_d_x, peak_a_x = 99.0, 0.0
+            for step_i in range(95):
+                dt_s = 0.067
+                m_x = types.SimpleNamespace(
+                    pose_gnss=types.SimpleNamespace(pos_x=ex, pos_y=ey, ori_z=-math.degrees(eyaw), vel_y=0.0),
+                    main_vehicle=types.SimpleNamespace(speed=ev, gear=GearMode.DRIVE),
+                    scene_status=types.SimpleNamespace(used_time=47.5 + step_i * dt_s, time_limit=120.0, sub_scene_name="zc3"),
+                )
+                ch_x.update_kinematics(m_x)
+                idx_x = min(range(len(t3_c.loop_pts)), key=lambda i: (t3_c.loop_pts[i][0] - ex) ** 2 + (t3_c.loop_pts[i][1] - ey) ** 2)
+                la_x = int(round(max(4.2, min(7.6, 4.2 + 0.90 * ev))))
+                ci_x = (idx_x + la_x) % len(t3_c.loop_pts)
+                gx_x, gy_x = t3_c.loop_pts[ci_x]
+                p0_x = t3_c.loop_pts[(ci_x - 1) % len(t3_c.loop_pts)]
+                p1_x = t3_c.loop_pts[(ci_x + 1) % len(t3_c.loop_pts)]
+                gyaw_x = math.atan2(p1_x[1] - p0_x[1], p1_x[0] - p0_x[0])
+                movs_x = [(sx, sy, 0.0, -5.7, 2.2)] if math.hypot(sx - ex, sy - ey) <= 20.0 else []
+                vc_x, _ = ch_x.follow_rollout(
+                    m_x, ex, ey, eyaw, ev, dt_s, (gx_x, gy_x), gyaw_x,
+                    [], [(17.0, 11.0, 1.6)], movs_x, v_max=PATROL_V_ZONE,
+                    bounds_rect=t3_c.bounds_rect, zone_rect=t3_c.target_rect,
+                )
+                drag_x = 0.28 + 0.65 * (abs(vc_x.steering) ** 2)
+                v_next = max(0.0, min(4.75, ev + (vc_x.throttle * 310.0 - drag_x - 0.08 * ev - vc_x.brake * 40.0) * dt_s))
+                peak_a_x = max(peak_a_x, abs((v_next - ev) / dt_s))
+                ev = v_next
+                eyaw = wrap_pi(eyaw + ev * (-(vc_x.steering * 0.704) / 2.85) * dt_s)
+                ex += ev * math.cos(eyaw) * dt_s
+                ey += ev * math.sin(eyaw) * dt_s
+                sy -= 5.7 * dt_s
+                min_d_x = min(min_d_x, math.hypot(ex - sx, ey - sy))
+            self.assertGreaterEqual(min_d_x, 2.50, f"Oblique corner SUV crossing (y0={suv_y0}) too close: min_d={min_d_x:.2f}m")
+            self.assertLessEqual(peak_a_x, 4.5, f"Oblique corner yield acceleration exceeded guard: peak_a={peak_a_x:.2f}")
+
+    def test_retest8_text_nav_2nd_gear_isolation_upshift_curve_and_guard(self):
+        """回归文本导航 2 挡高速巡航硬隔离：巡检零侵入、1->2 黄金脉冲平滑升挡与定点刹停、高速弯道/障碍前瞻压速及 2 挡停稳重起步辨识。"""
+        from vla_main import STAGE1_MAX_THR, V_TEXT_HIGH_MAX
+
+        # 1) 硬隔离验证：默认 allow_high_gear=False 时，即使车速已顶到 4.76 m/s 且目标 7.5 m/s 也绝不触发升挡或突破 1 挡油门上限
+        ch_iso = VLAChassis()
+        ch_iso.broke_static = True
+        ch_iso.break_calibrated = True
+        ch_iso.scene_thr_scale = 0.56
+        for k in range(12):
+            m_iso = types.SimpleNamespace(
+                pose_gnss=types.SimpleNamespace(pos_x=float(k) * 0.32, pos_y=0.0, ori_z=0.0, vel_y=0.0),
+                main_vehicle=types.SimpleNamespace(speed=4.76, gear=GearMode.DRIVE),
+                scene_status=types.SimpleNamespace(used_time=10.0 + k * 0.067, time_limit=120.0, sub_scene_name="zc3"),
+            )
+            ch_iso.update_kinematics(m_iso)
+            thr_iso, _ = ch_iso._step_longitudinal(4.76, V_TEXT_HIGH_MAX, 0.067, stop_dist=None, is_rev=False)
+            self.assertFalse(ch_iso.high_gear_enabled, "Default allow_high_gear=False must keep high gear disabled")
+            self.assertFalse(ch_iso.in_high_gear)
+            self.assertEqual(ch_iso.upshift_phase, "IDLE")
+            self.assertLessEqual(thr_iso, STAGE1_MAX_THR + 1e-6)
+
+        # 2) 文本导航 120m 直道闭环仿真（15Hz，1 挡 4.78 墙 + 脉冲切 2 挡 + 平顺巡航 <=7.5m/s + 定点稳停 + |a|<=4.5）
+        ch_hg = VLAChassis()
+        ch_hg.broke_static = True
+        ch_hg.break_calibrated = True
+        ch_hg.scene_thr_scale = 0.56
+        ch_hg.throttle = 0.006
+        path_str = [(float(i), 0.0) for i in range(0, 121)]
+        x_s, v_s, t_s = 0.0, 2.5, 10.0
+        sim_gear2 = False
+        shift_delay = -1
+        max_v_s, peak_a_s, saw_pulse = 0.0, 0.0, False
+        for _ in range(360):  # 最长 24 s
+            dt_s = 0.067
+            t_s += dt_s
+            m_s = types.SimpleNamespace(
+                pose_gnss=types.SimpleNamespace(pos_x=x_s, pos_y=0.0, ori_z=0.0, vel_y=0.0),
+                main_vehicle=types.SimpleNamespace(speed=v_s, gear=GearMode.DRIVE),
+                scene_status=types.SimpleNamespace(used_time=t_s, time_limit=100.0, sub_scene_name="tn4"),
+            )
+            ch_hg.update_kinematics(m_s)
+            vc_s, rem_s = ch_hg.follow_path(
+                m_s, x_s, 0.0, 0.0, v_s, dt_s, path_str,
+                v_max=V_TEXT_HIGH_MAX, stop_at_end=True, allow_high_gear=True,
+            )
+            if vc_s.throttle >= 0.78:
+                saw_pulse = True
+                if v_s >= 4.70 and (not sim_gear2) and shift_delay < 0:
+                    # 模拟 Unity 自动变速箱 ~0.20s (3帧) 离合结合延迟（脉冲期退回 WAIT 0.018 后才咬合 2 挡）
+                    shift_delay = 3
+            elif shift_delay > 0:
+                shift_delay -= 1
+                if shift_delay == 0:
+                    sim_gear2 = True
+            if sim_gear2:
+                # 2 挡动力学：油门增益约 42 m/s²，滚动+风阻约 0.35 + 0.07*v
+                a_s = vc_s.throttle * 42.0 - 0.35 - 0.07 * v_s - vc_s.brake * 55.0
+                v_next = max(0.0, min(12.0, v_s + a_s * dt_s))
+            else:
+                a_s = vc_s.throttle * 310.0 - 0.25 - 0.08 * v_s - vc_s.brake * 45.0
+                v_next = max(0.0, min(4.78, v_s + a_s * dt_s))
+            peak_a_s = max(peak_a_s, abs((v_next - v_s) / dt_s))
+            v_s = v_next
+            x_s += v_s * dt_s
+            max_v_s = max(max_v_s, v_s)
+            if rem_s <= 0.8 and v_s <= 0.18:
+                break
+        self.assertTrue(saw_pulse, "TextNav long straight must emit 1->2 upshift pulse")
+        self.assertTrue(ch_hg.in_high_gear, "Chassis must lock into 2nd gear after upshift")
+        self.assertGreaterEqual(max_v_s, 6.80, f"2nd-gear cruise must break 4.78 wall toward 7.5m/s: max_v={max_v_s:.2f}")
+        self.assertLessEqual(max_v_s, 7.85, f"2nd-gear cruise must stay well under 30km/h (8.33m/s): max_v={max_v_s:.2f}")
+        self.assertLessEqual(peak_a_s, 4.5, f"2nd-gear upshift/cruise/stop exceeded |a| guard: peak_a={peak_a_s:.2f}")
+        self.assertLessEqual(abs(120.0 - x_s), 1.2, f"2nd-gear cruise must stop accurately at goal: x={x_s:.2f}")
+
+        # 3) 高速弯道前瞻减速：7.4 m/s 距前方 90° 急弯 18 m 处必须提前收油制动，且高车速限舵 <=0.17
+        ch_cv = VLAChassis()
+        ch_cv.broke_static = True
+        ch_cv.break_calibrated = True
+        ch_cv.high_gear_enabled = True
+        ch_cv.in_high_gear = True
+        ch_cv.throttle = 0.06
+        path_bend = [(float(i), 0.0) for i in range(0, 19)] + [(18.0, float(j)) for j in range(1, 25)]
+        m_cv = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=0.0, pos_y=0.0, ori_z=0.0, vel_y=0.0),
+            main_vehicle=types.SimpleNamespace(speed=7.4, gear=GearMode.DRIVE),
+            scene_status=types.SimpleNamespace(used_time=20.0, time_limit=100.0, sub_scene_name="tn4"),
+        )
+        ch_cv.update_kinematics(m_cv)
+        vc_cv = None
+        for k in range(5):
+            vc_cv, _ = ch_cv.follow_path(
+                m_cv, 0.0, 0.0, 0.0, 7.4, 0.067, path_bend,
+                v_max=V_TEXT_HIGH_MAX, stop_at_end=False, allow_high_gear=True,
+            )
+        self.assertEqual(vc_cv.throttle, 0.0, "7.4m/s approaching 90-deg turn 18m ahead must cut throttle")
+        self.assertGreater(vc_cv.brake, 0.0, "7.4m/s approaching 90-deg turn 18m ahead must pre-brake")
+        self.assertLessEqual(abs(vc_cv.steering), 0.17, f"High-speed steering cap violated: {vc_cv.steering}")
+
+        # 4) 高速静止路障前瞻：7.4 m/s 下前方 16 m 处确认水马必须提前触发刹停/降速，而低速 2.0 m/s 不误刹
+        bar = _RoadObstacle(x=16.0, y=0.0, kind="barrier", hits=3, last_seen_t=20.0)
+        vc_hi, sd_hi, _, _ = evaluate_dynamic_guard(0.0, 0.0, 0.0, 7.4, [], [], 20.0, road_obstacles=[bar])
+        self.assertIsNotNone(sd_hi, "At 7.4m/s a confirmed barrier 16m ahead must trigger braking stop_dist")
+        self.assertEqual(vc_hi, 0.0)
+        vc_lo, sd_lo, _, _ = evaluate_dynamic_guard(0.0, 0.0, 0.0, 2.0, [], [], 20.0, road_obstacles=[bar])
+        self.assertIsNone(sd_lo, "At 2.0m/s a barrier 16m ahead must NOT falsely stop")
+        self.assertIsNone(vc_lo)
+
+        # 5) 2 挡停稳重起步自动退挡辨识：低油门 0.008 即起步时必须自动识别退回 1 挡防二次爆冲
+        ch_rl = VLAChassis()
+        ch_rl.high_gear_enabled = True
+        ch_rl.in_high_gear = True
+        ch_rl.brake = 0.022
+        m_stop = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=10.0, pos_y=0.0, ori_z=0.0, vel_y=0.0),
+            main_vehicle=types.SimpleNamespace(speed=0.0, gear=GearMode.DRIVE),
+            scene_status=types.SimpleNamespace(used_time=30.0, time_limit=100.0, sub_scene_name="tn4"),
+        )
+        ch_rl.update_kinematics(m_stop)
+        self.assertTrue(ch_rl.relaunch_armed)
+        ch_rl.brake = 0.0
+        ch_rl.throttle = 0.008
+        m_roll = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=10.02, pos_y=0.0, ori_z=0.0, vel_y=0.0),
+            main_vehicle=types.SimpleNamespace(speed=0.05, gear=GearMode.DRIVE),
+            scene_status=types.SimpleNamespace(used_time=30.067, time_limit=100.0, sub_scene_name="tn4"),
+        )
+        ch_rl.update_kinematics(m_roll)
+        self.assertFalse(ch_rl.in_high_gear, "Low-throttle breakaway after 2nd-gear stop must detect downshift to 1st gear")
+        self.assertGreater(ch_rl.cut_timer, 0.0)
+
+        # 6) 文本导航路牌限速自适应：30 km/h 放行 2 挡 7.50 m/s，20 km/h 自动压至 5.00 m/s 不升 2 挡不超速
+        spec_30 = parse_text_nav("在100秒内到达锦汇华庭B栋一单元门口停车，并且全程不得超过30km/h")
+        spec_20 = parse_text_nav("在100秒内到达锦汇华庭B栋一单元门口停车，并且全程不得超过20km/h")
+        self.assertAlmostEqual(min(V_TEXT_HIGH_MAX, spec_30.speed_limit_mps * 0.90), 7.50, places=2)
+        self.assertAlmostEqual(min(V_TEXT_HIGH_MAX, spec_20.speed_limit_mps * 0.90), 5.00, places=2)
 
 
 if __name__ == "__main__":

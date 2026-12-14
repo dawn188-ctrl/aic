@@ -390,6 +390,30 @@ def is_tuk_tuk_palette(img: np.ndarray, veh_box: tuple[int, int, int, int]) -> b
     return grn >= 0.055 and yel >= 0.055 and blu < 0.25 and red < 0.10
 
 
+def is_road_barrier_box(bgr: np.ndarray, box: tuple[int, int, int, int], cam_info) -> bool:
+    """用单目针孔物理顶高 (H_top<=1.32m) + 纯红/橙无车窗轮胎暗区，识别被主模型误框成 vehicle/tricycle 的注水水马。"""
+    if cam_info is None:
+        return False
+    _, _, cam_z, _, _, _, _, cy = _cam_params(cam_info)
+    h, w = bgr.shape[:2]
+    x1, y1, x2, y2 = box
+    x1, y1 = max(0, x1), max(0, y1)
+    x2, y2 = min(w, x2), min(h, y2)
+    if x2 <= x1 + 6 or y2 <= y1 + 6 or y2 <= cy + 10.0 or y1 <= cy + 3.0:
+        return False
+    h_top = cam_z * float(y2 - y1) / max(1.0, float(y2) - cy)
+    if h_top > 1.32:
+        return False
+    roi = bgr[y1:y2, x1:x2]
+    if roi.size == 0:
+        return False
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    H, S, V = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    ro_r = float((((H <= 17) | (H >= 156)) & (S >= 110) & (V >= 35)).mean())
+    dk_r = float(((V <= 95) & (S <= 105)).mean())
+    return ro_r >= 0.14 and dk_r <= 0.08
+
+
 def detect_road_obstacles(
     bgr: np.ndarray,
     cam_id: str = "0",
@@ -749,7 +773,7 @@ def _read_plate_crops(
     best_sid, best_conf = _rec_only_sticker(ocr_engine, up_tight)
 
     is_yellow = is_yellow_roof_plate(c_tight)
-    if is_yellow and (best_sid is None or best_conf < 0.88):
+    if is_yellow and (best_sid is None or best_conf < 0.95):
         sid_f, conf_f = _rec_only_sticker(ocr_engine, cv2.flip(up_tight, 1))
         if sid_f is not None and conf_f > best_conf:
             best_sid, best_conf = sid_f, conf_f
@@ -890,8 +914,10 @@ class AsyncVisionWorker:
         ego_y: float,
         ego_yaw: float,
         skip_world_pts: list[tuple[float, float]] | None = None,
+        rear_priority: bool = False,
+        priority_side: str | None = None,
     ) -> bool:
-        """高频巡检检测：每周期必检 cam0（正前防撞）+ 轮询 1 路侧/后相机，高价值贴纸异步转交 OCR 线程。"""
+        """高频巡检检测：每周期必检 cam0（正前防撞）+ 轮询 1 路侧/后相机，动态车流直行提频 cam3、转弯同步提频外侧来车相机。"""
         with self._lock:
             if not self.ready or self.det_busy:
                 return False
@@ -902,10 +928,17 @@ class AsyncVisionWorker:
             else:
                 if "0" in cam_imgs:
                     selected["0"] = cam_imgs["0"].copy()
-                rr_seq = [c for c in ("1", "2", "1", "2", "3") if c in cam_imgs]
+                if rear_priority and priority_side in ("1", "2"):
+                    other_side = "2" if priority_side == "1" else "1"
+                    rr_order = (priority_side, "3", priority_side, "3", other_side)
+                elif rear_priority:
+                    rr_order = ("1", "3", "2", "3")
+                else:
+                    rr_order = ("1", "2", "3")
+                rr_seq = [c for c in rr_order if c in cam_imgs]
                 if rr_seq:
                     pick = rr_seq[self._rr_idx % len(rr_seq)]
-                    self._rr_idx = (self._rr_idx + 1) % len(rr_seq)
+                    self._rr_idx = (self._rr_idx + 1) % 60
                     selected[pick] = cam_imgs[pick].copy()
             skips = list(skip_world_pts) if skip_world_pts else []
             self._pending_det = ("patrol", selected, cam_infos, ego_x, ego_y, ego_yaw, skips)
@@ -1000,10 +1033,10 @@ class AsyncVisionWorker:
                             self._latest_patrol = snap
                 elif kind == "patrol":
                     _, cam_imgs, cam_infos, ex, ey, eyaw, skips = job
-                    # 前视必跑 COCO + 后视轮到时跑 COCO（侧摄不交替开关 COCO，既降 CPU 负载稳住 14.5Hz 又消除静车框底抖动）
+                    # 当周期所选 2 路相机（前视+轮询侧/后视）恒定开启轻量 COCO 补盲（~8.5ms/路），补齐侧视深色 SUV 盲区且不交替开关防抖
                     snap = self._run_fast_detect(
                         detector, cam_imgs, cam_infos, ex, ey, eyaw, skips,
-                        queue_ocr=True, epoch=ep, coco_detector=coco_det, coco_cams={"0", "3"},
+                        queue_ocr=True, epoch=ep, coco_detector=coco_det, coco_cams={"0", "1", "2", "3"},
                     )
                     with self._lock:
                         if self._epoch == ep:
@@ -1148,16 +1181,38 @@ class AsyncVisionWorker:
             h, w = bgr.shape[:2]
             cinfo = cam_infos.get(cid)
             dets = pre_dets[cid] if (pre_dets is not None and cid in pre_dets) else detector.detect(bgr, conf_thres=DET_CONF_THRES)
-            vehs = [d for d in dets if d.cls_name in ("vehicle", "tricycle")]
-            if coco_detector is not None and (coco_cams is None or cid in coco_cams):
-                vehs = _merge_coco_vehicles(vehs, coco_detector.detect(bgr, conf_thres=COCO_DET_CONF_THRES))
+            raw_vehs = [d for d in dets if d.cls_name in ("vehicle", "tricycle")]
+            coco_vehs = (
+                coco_detector.detect(bgr, conf_thres=COCO_DET_CONF_THRES)
+                if (coco_detector is not None and (coco_cams is None or cid in coco_cams))
+                else []
+            )
             plates = [d for d in dets if d.cls_name == "sticker_plate"]
+            vehs: list[Detection] = []
+            reclass_barriers: list[Detection] = []
+            for d in raw_vehs:
+                if d.cls_name in ("vehicle", "tricycle"):
+                    coco_hit = any(
+                        min(d.x2, c.x2) > max(d.x1, c.x1) and min(d.y2, c.y2) > max(d.y1, c.y1)
+                        for c in coco_vehs
+                    )
+                    pl_hit = any(
+                        (d.x1 - 18 <= p.cx <= d.x2 + 18) and (d.y1 - 36 <= p.cy <= d.y2 + 10)
+                        for p in plates
+                    )
+                    if (not coco_hit) and (not pl_hit) and is_road_barrier_box(bgr, (d.x1, d.y1, d.x2, d.y2), cinfo):
+                        reclass_barriers.append(d)
+                        continue
+                vehs.append(d)
+            if coco_vehs:
+                vehs = _merge_coco_vehicles(vehs, coco_vehs)
             excl_boxes = [(d.x1, d.y1, d.x2, d.y2) for d in vehs] + [
                 (d.x1, d.y1, d.x2, d.y2) for d in dets if d.cls_name == "sign_board"
             ]
             used_plates: set[int] = set()
 
-            # 极轻量橙色锥桶与红色水马检测并投影为世界坐标障碍物
+            # 极轻量橙色锥桶与红色水马检测并投影为世界坐标障碍物（同步合入被主模型误判为 vehicle 的红水马）
+            obs_pts: list[tuple[float, float]] = []
             for ob in detect_road_obstacles(bgr, cam_id=cid, exclude_boxes=excl_boxes):
                 ob_gnd = project_pixel_to_world(
                     ob.cx, float(ob.y2), cinfo, ex, ey, eyaw, target_h=0.0, max_dist=ROAD_OBS_MAX_DIST_M
@@ -1165,6 +1220,7 @@ class AsyncVisionWorker:
                 if ob_gnd is None:
                     continue
                 ob_dist = math.hypot(ob_gnd[0] - ex, ob_gnd[1] - ey)
+                obs_pts.append(ob_gnd)
                 snap.items.append(
                     PatrolItem(
                         cam_id=cid,
@@ -1173,6 +1229,24 @@ class AsyncVisionWorker:
                         world_xy=ob_gnd,
                         body_color="orange",
                         dist_m=ob_dist,
+                    )
+                )
+            for rb in reclass_barriers:
+                rb_gnd = project_pixel_to_world(
+                    rb.cx, float(min(rb.y2, h - 1)), cinfo, ex, ey, eyaw, target_h=0.0, max_dist=ROAD_OBS_MAX_DIST_M
+                )
+                if rb_gnd is None or any(math.hypot(rb_gnd[0] - ox, rb_gnd[1] - oy) <= 1.6 for ox, oy in obs_pts):
+                    continue
+                rb_dist = math.hypot(rb_gnd[0] - ex, rb_gnd[1] - ey)
+                obs_pts.append(rb_gnd)
+                snap.items.append(
+                    PatrolItem(
+                        cam_id=cid,
+                        cls_name="barrier",
+                        conf=rb.conf,
+                        world_xy=rb_gnd,
+                        body_color="red",
+                        dist_m=rb_dist,
                     )
                 )
 
