@@ -5,6 +5,7 @@
 
 from collections import deque
 from dataclasses import dataclass
+import argparse
 import heapq
 import logging
 import math
@@ -628,7 +629,15 @@ class VLAChassis:
                     or (self.upshift_timer >= 0.20 and (speed >= 4.95 or (speed >= 4.86 and self.raw_acc > 0.8)))
                 )
                 caught_probe = self.upshift_phase == "PROBE" and speed >= 4.95
-                if speed >= 5.60 or caught_ramp or caught_wait or caught_probe:
+                # 屏蔽 ROUND_RESTART 复位首秒 Unity 瞬移速度尖峰（要求持续行驶且世界位姿真值速度同步 >=5.0）
+                caught_idle = (
+                    self.upshift_phase == "IDLE"
+                    and speed >= 5.60
+                    and self.pos_speed >= 5.00
+                    and self.frame_idx >= 12
+                    and now_t >= 1.2
+                )
+                if caught_idle or caught_ramp or caught_wait or caught_probe:
                     from_phase = self.upshift_phase
                     self.in_high_gear = True
                     self.high_gear_wall_sec = 0.0
@@ -825,9 +834,9 @@ class VLAChassis:
             self.upshift_timer = 0.0
             return self._step_brake_move(v_pos, 0.0, dt)
 
-        # 2) 超速温和减速
+        # 2) 超速温和减速（2 挡高速段收紧超速回拉门槛至 -0.16 防漂向 30 km/h 红线）
         err = target_v - v_pos
-        if err < -0.25:
+        if err < (-0.16 if (self.in_high_gear and not is_rev) else -0.25):
             self.upshift_phase = "IDLE"
             self.upshift_timer = 0.0
             self.throttle = max(0.0, self.throttle - 0.8 * dt)
@@ -857,13 +866,13 @@ class VLAChassis:
                 and (not self.in_high_gear)
                 and abs(self.steer) <= 0.16
                 and target_v >= 5.5
-                and (stop_dist is None or stop_dist > 26.0)
+                and (stop_dist is None or stop_dist > 34.0)
             )
             if shift_safe and self.upshift_phase == "IDLE" and self.at_1st_top_sec >= 0.06:
                 self.upshift_phase, self.upshift_timer = "RAMP", 0.0
                 logger.info("VLA_UPSHIFT_START v=%.2f tgt=%.2f str=%+.2f", v_pos, target_v, self.steer)
             if self.upshift_phase in ("RAMP", "HOLD", "WAIT", "PROBE"):
-                if (not allow_high_gear) or abs(self.steer) > 0.22 or target_v < 5.0 or (stop_dist is not None and stop_dist <= 22.0):
+                if (not allow_high_gear) or abs(self.steer) > 0.22 or target_v < 5.0 or (stop_dist is not None and stop_dist <= 28.0):
                     self.upshift_phase, self.upshift_timer = "IDLE", 0.0
                     self.throttle = min(self.throttle, STAGE1_MAX_THR)
                 elif self.upshift_phase == "RAMP":
@@ -908,12 +917,14 @@ class VLAChassis:
             max_thr2 = lerp(v_pos, 4.8, 7.2, min(0.095, s2_top), s2_top)
             if self.throttle > max_thr2:
                 self.throttle = max(max_thr2, self.throttle - 0.60 * dt)
-            des_thr = min(max_thr2, 0.032 + max(0.0, err) * 0.036)
+            # 2 挡稳态油门随动力组缩放，且超目标时线性减至 0（消除轻动力组 0.032 底托把车速推漂到 7.72+）
+            cruise_thr = lerp(s_gain, 0.50, 0.90, 0.018, 0.028)
+            des_thr = clamp(cruise_thr + (err * 0.036 if err >= 0.0 else err * 0.18), 0.0, max_thr2)
             if self.relaunch_armed and v_pos < 0.03:
                 self.throttle = max(self.throttle, STATIC_START_THR)
                 rate_up = 0.009 if self.throttle < 0.014 else 0.025
             elif relaunch_low:
-                rate_up = 0.018
+                rate_up = 0.028
             else:
                 rate_up = THR_RATE_STAGE2
             soft_lim = launch_soft if relaunch_low else STAGE2_ACC_SOFT
@@ -1107,10 +1118,10 @@ class VLAChassis:
         capped_steer = clamp(raw_steer, -max_str, max_str)
         steer = self._slew_steer(capped_steer, dt, abs_v)
 
-        # 弯道曲率前瞻限速：2 挡高速按制动距前瞻 12~28 m 并用物理包络 sqrt(v_c^2 + 2*a*s) 提前平滑减至弯速
+        # 弯道曲率前瞻限速：2 挡高速按实车温和制动能力 (~0.95 m/s²) 前瞻 14~37 m 提前平滑减至弯速防入弯冲偏
         if allow_high_gear:
             v_curv = math.sqrt(CURVE_A_LAT_MAX / max(abs(kappa), 1e-4))
-            s_scan_max = max(12.0, 4.5 + (abs_v * abs_v) / 2.4)
+            s_scan_max = max(14.0, 5.5 + (abs_v * abs_v) / 1.8)
             s_scan = 0.0
             for i in range(near_i + 1, len(path) - 1):
                 s_scan += math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1])
@@ -1124,7 +1135,7 @@ class VLAChassis:
                     k_i = dth / max(0.5, 0.5 * (la + lb))
                     if k_i > 0.015:
                         v_c = math.sqrt(CURVE_A_LAT_MAX / k_i)
-                        v_lim_i = math.sqrt(v_c * v_c + 2.0 * 1.45 * max(0.0, s_scan - 2.5))
+                        v_lim_i = math.sqrt(v_c * v_c + 2.0 * 0.95 * max(0.0, s_scan - 3.0))
                         if v_lim_i < v_curv:
                             v_curv = v_lim_i
         else:
@@ -1693,18 +1704,18 @@ def detect_vla_task_kind(static_data: SceneStaticData) -> str:
     return "unknown_vla"
 
 
-def run_episode(ep_idx: int, vision: AsyncVisionWorker):
+def run_episode(ep_idx: int, vision: AsyncVisionWorker, profile: str = "auto"):
     from vla_tasks import create_vla_task
 
     api = SceneAPI()
     chassis = VLAChassis()
     try:
-        print(f"[VLA 第 {ep_idx} 局] 等待连接仿真器 (127.0.0.1:5061)...", flush=True)
+        print(f"[VLA 第 {ep_idx} 局 | profile={profile}] 等待连接仿真器 (127.0.0.1:5061)...", flush=True)
         api.connect()
         vision.reset_episode()
         static_data = api.get_scene_static_data()
         kind = detect_vla_task_kind(static_data)
-        task = create_vla_task(kind, static_data, vision)
+        task = create_vla_task(kind, static_data, vision, profile=profile)
 
         frame_idx = 0
         prev_t = -1.0
@@ -1715,26 +1726,30 @@ def run_episode(ep_idx: int, vision: AsyncVisionWorker):
 
         for msg, cam_frames in api.main_loop():
             frame_idx += 1
-            x, y, yaw, speed, dt, now_t = chassis.update_kinematics(msg)
-            max_v = max(max_v, abs(speed))
-            if frame_idx == 1:
-                sub_name = msg.scene_status.sub_scene_name or kind
-                logger.info(
-                    "=== VLA EP %d START kind=%s sub='%s' tlimit=%.1f spawn=(%.2f,%.2f) ori_z=%.1f ===",
-                    ep_idx, kind, sub_name, msg.scene_status.time_limit, x, y, msg.pose_gnss.ori_z,
-                )
-                print(
-                    f"[VLA 第 {ep_idx} 局已连接] kind={kind} sub='{sub_name}' "
-                    f"spawn=({x:.1f},{y:.1f}) tlimit={msg.scene_status.time_limit:.0f}s",
-                    flush=True,
-                )
-
-            # 检测平台 100s 自动重开 (t 回跳)
-            if prev_t > 5.0 and now_t < prev_t - 1.0:
-                logger.warning("ROUND_RESTART detected: prev_t=%.2f -> now_t=%.2f", prev_t, now_t)
+            raw_now_t = float(msg.scene_status.used_time)
+            # 先于 update_kinematics 检测平台 100s 自动重开 (t 回跳)，彻底清零底盘、日志时钟与瞬移脏速度
+            if prev_t > 5.0 and raw_now_t < prev_t - 1.0:
+                logger.warning("ROUND_RESTART detected: prev_t=%.2f -> now_t=%.2f", prev_t, raw_now_t)
                 chassis.reset()
                 vision.reset_episode()
                 task.on_round_restart(msg)
+                last_log_t = -1.0
+                max_v = 0.0
+
+            x, y, yaw, speed, dt, now_t = chassis.update_kinematics(msg)
+            if chassis.frame_idx >= 8 or chassis.pos_speed >= 0.5 * abs(speed):
+                max_v = max(max_v, abs(speed))
+            if frame_idx == 1:
+                sub_name = msg.scene_status.sub_scene_name or kind
+                logger.info(
+                    "=== VLA EP %d START kind=%s profile=%s sub='%s' tlimit=%.1f spawn=(%.2f,%.2f) ori_z=%.1f ===",
+                    ep_idx, kind, profile, sub_name, msg.scene_status.time_limit, x, y, msg.pose_gnss.ori_z,
+                )
+                print(
+                    f"[VLA 第 {ep_idx} 局已连接] kind={kind} profile={profile} sub='{sub_name}' "
+                    f"spawn=({x:.1f},{y:.1f}) tlimit={msg.scene_status.time_limit:.0f}s",
+                    flush=True,
+                )
             prev_t = now_t
 
             cam_imgs = {cf.id: cf.frame for cf in (cam_frames or [])}
@@ -1786,8 +1801,21 @@ def run_episode(ep_idx: int, vision: AsyncVisionWorker):
 
 
 def main():
+    ap = argparse.ArgumentParser(description="AIC Set-2 VLA Controller")
+    ap.add_argument(
+        "--profile",
+        choices=("auto", "static", "textnav"),
+        default="auto",
+        help="运行模式：static=纯静态巡检(无移动SUV), textnav=文本导航2档高速, auto=自动兼容",
+    )
+    args = ap.parse_args()
+    titles = {
+        "static": "AIC 套二 VLA · 入口2：纯静态巡检版 (无移动 SUV / 零假移动 / 防死锁)",
+        "textnav": "AIC 套二 VLA · 入口3：文本导航 2 档高速版 (<=27km/h 遇障退速)",
+        "auto": "AIC 套二 VLA 独立控制器 (自动兼容模式，不侵入套一 main.py)",
+    }
     print("=" * 64, flush=True)
-    print("  AIC 套二 VLA 独立控制器 (不侵入套一 main.py)", flush=True)
+    print(f"  {titles[args.profile]}", flush=True)
     print("  后台正在预热 vla_det.onnx + RapidOCR...", flush=True)
     print("=" * 64, flush=True)
     vision = AsyncVisionWorker()
@@ -1795,7 +1823,7 @@ def main():
     try:
         while True:
             try:
-                run_episode(ep, vision)
+                run_episode(ep, vision, profile=args.profile)
             except Exception as exc:
                 logger.exception("VLA EP %d error", ep)
                 print(f"[VLA 第 {ep} 局异常断开] {type(exc).__name__}: {exc}", flush=True)

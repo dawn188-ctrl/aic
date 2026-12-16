@@ -3141,6 +3141,273 @@ class TestVLAPlanningAndLifecycle(unittest.TestCase):
         self.assertAlmostEqual(min(V_TEXT_HIGH_MAX, spec_30.speed_limit_mps * 0.90), 7.50, places=2)
         self.assertAlmostEqual(min(V_TEXT_HIGH_MAX, spec_20.speed_limit_mps * 0.90), 5.00, places=2)
 
+    def test_retest9_three_profiles_static_deadlock_shadow_and_textnav_fixes(self):
+        """回归 3 独立入口隔离与第 9 轮 6 项真机根因修复：动态封存版完整性、静态巡检零假移动/防死锁/去影子追车、文本导航遇障退速/短距车位不升挡/消漂移/重开抗尖峰。"""
+        from pathlib import Path
+        from metacar.models import RegionType
+        from vla_main import V_TEXT_HIGH_MAX
+        from vla_tasks import _ConfirmedCar, create_vla_task
+
+        # 1) 入口 1 封存版目录与共享权重路径完整性
+        base_dir = Path(__file__).resolve().parent.parent
+        frozen_dir = base_dir / "vla_dynamic_frozen"
+        for fn in ("vla_main.py", "vla_tasks.py", "vla_vision.py", "vla_parser.py"):
+            self.assertTrue((frozen_dir / fn).is_file(), f"Missing frozen file: {fn}")
+        for bat in ("run_vla_dynamic.bat", "run_vla_static.bat", "run_vla_textnav.bat"):
+            self.assertTrue((base_dir / bat).is_file(), f"Missing launcher: {bat}")
+
+        # 2) 入口 2 纯静态巡检：static_mode 关闭 COCO 与移动车判定，杜绝静场 7.2 m/s 假移动
+        class _DummyVis:
+            ready = True
+
+            def __init__(self):
+                self.calls = []
+
+            def pop_patrol(self):
+                return None
+
+            def pop_plate_hits(self):
+                return []
+
+            def submit_patrol(self, cam_imgs, cam_infos, x, y, yaw, skip_world_pts=None, rear_priority=False, priority_side=None, use_coco=True):
+                self.calls.append((rear_priority, priority_side, use_coco))
+                return True
+
+        reg_rp = types.SimpleNamespace(type=RegionType.RESTRICTED_PARKING, pos_x=26.2, pos_y=26.1, ori_z=0.0, length=40.0, width=40.0)
+        sd_p = types.SimpleNamespace(vla_extension=types.SimpleNamespace(buildings=[], regions=[reg_rp]))
+        vis_st = _DummyVis()
+        t_st = create_vla_task("parking_violation", sd_p, vis_st, profile="static")
+        self.assertTrue(t_st.static_mode)
+        t_st._poll_patrol_vision({"0": np.zeros((4, 4, 3), dtype=np.uint8)}, {}, 10.0, 10.0, 0.0, 10.0, steer=0.5)
+        self.assertEqual(vis_st.calls[-1], (False, None, False), "Static patrol must disable rear_priority and COCO")
+
+        # 模拟跨相机跳变 7.2 m/s：static_mode 绝不闩锁移动车
+        for k, (wx, wy) in enumerate(((16.9, 27.0), (15.5, 25.5), (14.2, 24.0))):
+            snap_j = PatrolSnapshot(
+                ts=10.0 + k * 0.25, ego_x=10.0, ego_y=15.0, ego_yaw=0.0,
+                items=[PatrolItem("0", "vehicle", "red", (wx, wy), 10.0, None, 0.0, 0)],
+            )
+            t_st._ingest_snapshot(snap_j, 10.0, 15.0, 0.0, now_t=10.0 + k * 0.25)
+        _, mov_st = t_st._collect_rollout_obstacles(types.SimpleNamespace(obstacles=[]), 10.0, 15.0, 10.6)
+        self.assertEqual(mov_st, [], "Static patrol must never emit moving obstacles from visual jitter")
+
+        # 3) 停车区(二) 入口贴车 B-06 (15.5, 13.8) 倒车乒乓死锁回归：RECOVER_REV 绝不在 moved=0 无限秒退
+        t_st.tracks = [_PatrolTrack(track_id=1, x=15.5, y=13.8, seen_frames=6, near_hits=5, min_dist_m=3.1, last_seen_t=20.0)]
+        t_st.phase = "RECOVER_REV"
+        t_st.entered_loop = True
+        t_st.rev_origin = (13.1, 15.8)
+        t_st.rev_start_t = 20.0
+        t_st.rev_target_dist = 3.5
+        t_st.rev_steer = 0.85
+        t_st.rev_flipped = False
+        t_st.rev_abort_streak = 2
+        ch_rev = VLAChassis()
+        m_rev = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=13.1, pos_y=15.8, ori_z=-66.4, vel_y=0.0),
+            main_vehicle=types.SimpleNamespace(speed=0.0, gear=GearMode.REVERSE),
+            scene_status=types.SimpleNamespace(used_time=21.0, time_limit=120.0, sub_scene_name="pv2"),
+            obstacles=[],
+            sensor=types.SimpleNamespace(ego_rgb_cams=[]),
+        )
+        ch_rev.update_kinematics(m_rev)
+        t_st._step_patrol_body(m_rev, {}, {}, ch_rev, 13.1, 15.8, math.radians(66.4), 0.0, 0.067, 21.0)
+        self.assertEqual(t_st.phase, "RECOVER_REV", "Static pinched car must switch to safe escape reverse steer instead of aborting at 0m")
+        self.assertNotAlmostEqual(t_st.rev_steer, 0.85, places=1)
+
+        # 4) 功能区(一/二) 完圈影子轨去重回归：永久档案已稳锁 C-03/C-04 后不再对邻近 1-hit/无牌重影发起 CHASE_LEG
+        reg_fz = types.SimpleNamespace(type=RegionType.FUNCTION_ZONE, pos_x=0.0, pos_y=0.0, ori_z=0.0, length=50.0, width=50.0)
+        sd_f = types.SimpleNamespace(vla_extension=types.SimpleNamespace(buildings=[], regions=[reg_fz]))
+        t_fz = create_vla_task("function_zone", sd_f, vis_st, profile="static")
+        c03 = _ConfirmedCar(x=-19.1, y=11.5)
+        for _ in range(4):
+            c03.add_observation(-19.1, 11.5, "C-03", 0.95, 62, 5.5, cls_name="vehicle", body_color="red")
+        c04 = _ConfirmedCar(x=1.0, y=20.2)
+        for _ in range(3):
+            c04.add_observation(1.0, 20.2, "C-04", 0.96, 74, 5.2, cls_name="vehicle", body_color="blue")
+        t_fz.registry = [c03, c04]
+        tr_shadow1 = _PatrolTrack(track_id=26, x=-17.8, y=12.9, seen_frames=5, near_hits=4, min_dist_m=6.0, last_seen_t=70.0)
+        tr_shadow1.add_plate_hit("C-09", 0.90, 61, 6.0)
+        tr_shadow2 = _PatrolTrack(track_id=24, x=0.1, y=16.4, seen_frames=5, near_hits=4, min_dist_m=5.8, last_seen_t=70.0)
+        t_fz.tracks = [tr_shadow1, tr_shadow2]
+        self.assertFalse(t_fz._pick_next_chase(12.0, -3.0, 1.5), "Settled registry cars must suppress nearby 1-hit/unconfirmed shadow chases")
+
+        # 5) 文本导航 2 挡消漂移：轻动力组 (scale=0.56) 在 v=7.58/7.68 m/s 严禁维持 0.032 推速漂向 30km/h
+        ch_dr = VLAChassis()
+        ch_dr.broke_static = True
+        ch_dr.break_calibrated = True
+        ch_dr.scene_thr_scale = 0.56
+        ch_dr.high_gear_enabled = True
+        ch_dr.in_high_gear = True
+        ch_dr.throttle = 0.032
+        thr_758, brk_758 = ch_dr._step_longitudinal(7.58, V_TEXT_HIGH_MAX, 0.067, stop_dist=None, is_rev=False, allow_high_gear=True)
+        self.assertLess(thr_758, 0.015, f"2nd-gear throttle above 7.50 target must pull down: thr={thr_758:.4f}")
+        self.assertEqual(brk_758, 0.0)
+        ch_dr.throttle = 0.0
+        thr_768, brk_768 = ch_dr._step_longitudinal(7.68, V_TEXT_HIGH_MAX, 0.067, stop_dist=None, is_rev=False, allow_high_gear=True)
+        self.assertEqual(thr_768, 0.0)
+        self.assertGreater(brk_768, 0.0, "2nd-gear overspeed at 7.68 m/s must trigger gentle braking")
+
+        # 6) 文本导航高速遇前方路障主动退速 + 单帧近距路障提前预警 + 短距空车位禁升 2 挡
+        bldg = types.SimpleNamespace(name="锦汇华庭G栋", pos_x=792.0, pos_y=68.0, ori_z=0.0, length=40.0, width=16.0)
+        sd_tn = types.SimpleNamespace(vla_extension=types.SimpleNamespace(buildings=[bldg], regions=[]))
+        tn = create_vla_task("text_nav", sd_tn, vis_st, profile="textnav")
+        tn.spec = parse_text_nav("最迟在100秒内抵达锦汇华庭G栋二单元门口停车，途中最高车速须小于等于30km/h")
+        tn.goal_xy = (792.81, 58.26)
+        tn.road_obstacles = [_RoadObstacle(x=750.0, y=54.0, kind="barrier", hits=1, last_seen_t=33.0, min_dist_m=13.0)]
+        self.assertTrue(tn._has_obstacle_ahead_corridor(735.0, 53.0, 0.0, 33.5), "Barrier 15m ahead must trigger corridor slowdown")
+        vc_1h, sd_1h, _, _ = evaluate_dynamic_guard(737.0, 54.0, 0.0, 6.8, [], [], 33.5, road_obstacles=tn.road_obstacles)
+        self.assertIsNotNone(sd_1h, "High-speed single-hit barrier <=14m ahead must trigger early braking")
+        self.assertEqual(vc_1h, 0.0)
+
+        # 7) ROUND_RESTART 首秒 Unity 瞬移速度尖峰 (v=7.88, pos_speed=0) 绝不误锁 2 挡
+        ch_sp = VLAChassis()
+        ch_sp.high_gear_enabled = True
+        m_gl = types.SimpleNamespace(
+            pose_gnss=types.SimpleNamespace(pos_x=637.0, pos_y=-3.0, ori_z=270.0, vel_y=0.0),
+            main_vehicle=types.SimpleNamespace(speed=7.88, gear=GearMode.DRIVE),
+            scene_status=types.SimpleNamespace(used_time=0.07, time_limit=100.0, sub_scene_name="tn4"),
+        )
+        ch_sp.update_kinematics(m_gl)
+        self.assertFalse(ch_sp.in_high_gear, "Unity respawn teleport speed glitch must NOT lock 2nd gear from IDLE")
+
+    def test_retest10_standalone_slim_static_and_textnav_packages(self):
+        """回归 3 独立瘦身目录隔离与核心功能：vla_static/ 零动态与文本导航残留、vla_textnav/ 零巡检残留、共享只读权重与三入口批处理一致。"""
+        import subprocess
+        from pathlib import Path
+
+        base_dir = Path(__file__).resolve().parent.parent
+        for dname, bat_name, target_rel in (
+            ("vla_dynamic_frozen", "run_vla_dynamic.bat", "vla_dynamic_frozen\\vla_main.py"),
+            ("vla_static", "run_vla_static.bat", "vla_static\\vla_main.py"),
+            ("vla_textnav", "run_vla_textnav.bat", "vla_textnav\\vla_main.py"),
+        ):
+            for fn in ("vla_main.py", "vla_tasks.py", "vla_vision.py", "vla_parser.py"):
+                self.assertTrue((base_dir / dname / fn).is_file(), f"Missing {dname}/{fn}")
+            bat_txt = (base_dir / bat_name).read_text(encoding="utf-8")
+            self.assertIn(target_rel, bat_txt, f"{bat_name} must point to {target_rel}")
+
+        static_probe = r"""
+import math, sys, types
+from pathlib import Path
+sys.path.insert(0, str(Path('vla_static').resolve()))
+import vla_parser, vla_vision, vla_main, vla_tasks
+from metacar import GearMode
+from metacar.models import RegionType
+
+assert vla_vision.DET_MODEL_PATH.is_file()
+assert not hasattr(vla_vision, 'CocoVehicleDetector')
+assert not hasattr(vla_vision, 'DoorSignHit')
+assert not hasattr(vla_parser, 'parse_text_nav')
+assert not hasattr(vla_tasks, 'TextNavTask')
+assert not hasattr(vla_tasks, 'evaluate_dynamic_guard')
+ch = vla_main.VLAChassis()
+assert not hasattr(ch, 'in_high_gear')
+assert not hasattr(ch, 'is_being_pushed')
+
+# 1) 静态停车区倒车死锁回归
+vis = types.SimpleNamespace(ready=True, pop_patrol=lambda: None, pop_plate_hits=lambda: [], submit_patrol=lambda *a, **k: True, pop_sign=lambda: None, submit_sign=lambda *a, **k: True)
+reg_rp = types.SimpleNamespace(type=RegionType.RESTRICTED_PARKING, pos_x=26.2, pos_y=26.1, ori_z=0.0, length=40.0, width=40.0)
+sd_p = types.SimpleNamespace(vla_extension=types.SimpleNamespace(buildings=[], regions=[reg_rp]))
+assert vla_main.detect_vla_task_kind(sd_p) == 'parking_violation'
+tp = vla_tasks.create_vla_task('parking_violation', sd_p, vis)
+tp.tracks = [vla_tasks._PatrolTrack(track_id=1, x=15.5, y=13.8, seen_frames=6, near_hits=5, min_dist_m=3.1, last_seen_t=20.0)]
+tp.phase, tp.entered_loop = 'RECOVER_REV', True
+tp.rev_origin, tp.rev_start_t, tp.rev_target_dist, tp.rev_steer, tp.rev_flipped, tp.rev_abort_streak = (13.1, 15.8), 20.0, 3.5, 0.85, False, 2
+m_rev = types.SimpleNamespace(
+    pose_gnss=types.SimpleNamespace(pos_x=13.1, pos_y=15.8, ori_z=-66.4, vel_y=0.0),
+    main_vehicle=types.SimpleNamespace(speed=0.0, gear=GearMode.REVERSE),
+    scene_status=types.SimpleNamespace(used_time=21.0, time_limit=120.0, sub_scene_name='pv2'),
+    obstacles=[], sensor=types.SimpleNamespace(ego_rgb_cams=[]),
+)
+ch.update_kinematics(m_rev)
+tp._step_patrol_body(m_rev, {}, {}, ch, 13.1, 15.8, math.radians(66.4), 0.0, 0.067, 21.0)
+assert tp.phase == 'RECOVER_REV' and abs(tp.rev_steer - 0.85) > 0.1
+
+# 2) 静态功能区影子追车去重 + 规则提交回归
+reg_fz = types.SimpleNamespace(type=RegionType.FUNCTION_ZONE, pos_x=0.0, pos_y=0.0, ori_z=0.0, length=50.0, width=50.0)
+sd_f = types.SimpleNamespace(vla_extension=types.SimpleNamespace(buildings=[], regions=[reg_fz]))
+assert vla_main.detect_vla_task_kind(sd_f) == 'function_zone'
+tf = vla_tasks.create_vla_task('function_zone', sd_f, vis)
+tf.rules = vla_parser.parse_function_zone_rules(['R01:禁止蓝色小轿车停放', 'R02:禁止三轮车停放'])
+assert [r.rule_code for r in tf.rules] == ['R01', 'R02']
+c04 = vla_tasks._ConfirmedCar(x=1.0, y=20.2)
+for _ in range(3):
+    c04.add_observation(1.0, 20.2, 'C-04', 0.96, 74, 5.2, cls_name='vehicle', body_color='blue')
+tf.registry = [c04]
+tf.tracks = [vla_tasks._PatrolTrack(track_id=24, x=0.1, y=16.4, seen_frames=5, near_hits=4, min_dist_m=5.8, last_seen_t=70.0)]
+assert not tf._pick_next_chase(12.0, -3.0, 1.5)
+sub = tf._build_final_submission().function_zone_result.violations
+assert sub[0].rule_code == 'R01' and sub[0].sticker_ids == ['C-04']
+assert sub[1].rule_code == 'R02' and sub[1].sticker_ids == []
+print('STATIC_SLIM_OK')
+"""
+        r_st = subprocess.run(
+            [sys.executable, "-B", "-c", static_probe],
+            cwd=str(base_dir), capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(r_st.returncode, 0, f"vla_static probe failed:\nSTDOUT:{r_st.stdout}\nSTDERR:{r_st.stderr}")
+        self.assertIn("STATIC_SLIM_OK", r_st.stdout)
+
+        textnav_probe = r"""
+import sys, types
+from pathlib import Path
+sys.path.insert(0, str(Path('vla_textnav').resolve()))
+import vla_parser, vla_vision, vla_main, vla_tasks
+from metacar import GearMode
+
+assert vla_vision.DET_MODEL_PATH.is_file()
+assert vla_vision.COCO_DET_MODEL_PATH.is_file()
+assert not hasattr(vla_vision, 'PlateReadHit')
+assert not hasattr(vla_vision, 'classify_body_color')
+assert not hasattr(vla_parser, 'parse_function_zone_rules')
+assert not hasattr(vla_tasks, 'ParkingViolationTask')
+assert not hasattr(vla_tasks, 'FunctionZoneTask')
+assert not hasattr(vla_main.VLAChassis, 'follow_rollout')
+
+# 1) A.4 解析与建筑匹配
+bldg = types.SimpleNamespace(name='锦汇华庭G栋', pos_x=792.0, pos_y=68.0, ori_z=0.0, length=40.0, width=16.0)
+sd_tn = types.SimpleNamespace(vla_extension=types.SimpleNamespace(buildings=[bldg], regions=[]))
+assert vla_main.detect_vla_task_kind(sd_tn) == 'text_nav'
+spec = vla_parser.parse_text_nav('最迟在100秒内抵达锦汇华庭G栋二单元门口停车，途中最高车速须小于等于30km/h')
+assert spec.confirmed and vla_parser.match_building(spec, [bldg]) is bldg
+
+# 2) 2 挡消漂移 + 重开瞬移速度尖峰免疫
+ch = vla_main.VLAChassis()
+ch.broke_static = ch.break_calibrated = ch.high_gear_enabled = ch.in_high_gear = True
+ch.scene_thr_scale, ch.throttle = 0.56, 0.032
+thr_758, brk_758 = ch._step_longitudinal(7.58, vla_main.V_TEXT_HIGH_MAX, 0.067, allow_high_gear=True)
+assert thr_758 < 0.015 and brk_758 == 0.0
+ch.throttle = 0.0
+thr_768, brk_768 = ch._step_longitudinal(7.68, vla_main.V_TEXT_HIGH_MAX, 0.067, allow_high_gear=True)
+assert thr_768 == 0.0 and brk_768 > 0.0
+
+ch2 = vla_main.VLAChassis()
+ch2.high_gear_enabled = True
+m_gl = types.SimpleNamespace(
+    pose_gnss=types.SimpleNamespace(pos_x=637.0, pos_y=-3.0, ori_z=270.0, vel_y=0.0),
+    main_vehicle=types.SimpleNamespace(speed=7.88, gear=GearMode.DRIVE),
+    scene_status=types.SimpleNamespace(used_time=0.07, time_limit=100.0, sub_scene_name='tn4'),
+)
+ch2.update_kinematics(m_gl)
+assert not ch2.in_high_gear
+
+# 3) 高速路障提前退速 + 14m 单帧预警
+vis = types.SimpleNamespace(ready=True)
+tn = vla_tasks.create_vla_task('text_nav', sd_tn, vis)
+tn.spec, tn.goal_xy = spec, (792.81, 58.26)
+tn.road_obstacles = [vla_tasks._RoadObstacle(x=750.0, y=54.0, kind='barrier', hits=1, last_seen_t=33.0, min_dist_m=13.0)]
+assert tn._has_obstacle_ahead_corridor(735.0, 53.0, 0.0, 33.5)
+vc_1h, sd_1h, _, _ = vla_tasks.evaluate_dynamic_guard(737.0, 54.0, 0.0, 6.8, [], [], 33.5, road_obstacles=tn.road_obstacles)
+assert sd_1h is not None and vc_1h == 0.0
+print('TEXTNAV_SLIM_OK')
+"""
+        r_tn = subprocess.run(
+            [sys.executable, "-B", "-c", textnav_probe],
+            cwd=str(base_dir), capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(r_tn.returncode, 0, f"vla_textnav probe failed:\nSTDOUT:{r_tn.stdout}\nSTDERR:{r_tn.stderr}")
+        self.assertIn("TEXTNAV_SLIM_OK", r_tn.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

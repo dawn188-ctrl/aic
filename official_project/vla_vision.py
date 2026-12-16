@@ -916,8 +916,9 @@ class AsyncVisionWorker:
         skip_world_pts: list[tuple[float, float]] | None = None,
         rear_priority: bool = False,
         priority_side: str | None = None,
+        use_coco: bool = True,
     ) -> bool:
-        """高频巡检检测：每周期必检 cam0（正前防撞）+ 轮询 1 路侧/后相机，动态车流直行提频 cam3、转弯同步提频外侧来车相机。"""
+        """高频巡检检测：每周期必检 cam0（正前防撞）+ 轮询 1 路侧/后相机，支持纯静态模式关闭 COCO 提帧率。"""
         with self._lock:
             if not self.ready or self.det_busy:
                 return False
@@ -941,7 +942,7 @@ class AsyncVisionWorker:
                     self._rr_idx = (self._rr_idx + 1) % 60
                     selected[pick] = cam_imgs[pick].copy()
             skips = list(skip_world_pts) if skip_world_pts else []
-            self._pending_det = ("patrol", selected, cam_infos, ego_x, ego_y, ego_yaw, skips)
+            self._pending_det = ("patrol", selected, cam_infos, ego_x, ego_y, ego_yaw, skips, bool(use_coco))
             self.det_busy = True
         self._det_event.set()
         return True
@@ -1032,11 +1033,14 @@ class AsyncVisionWorker:
                         if self._epoch == ep:
                             self._latest_patrol = snap
                 elif kind == "patrol":
-                    _, cam_imgs, cam_infos, ex, ey, eyaw, skips = job
-                    # 当周期所选 2 路相机（前视+轮询侧/后视）恒定开启轻量 COCO 补盲（~8.5ms/路），补齐侧视深色 SUV 盲区且不交替开关防抖
+                    cam_imgs, cam_infos, ex, ey, eyaw, skips = job[1:7]
+                    use_coco = bool(job[7]) if len(job) >= 8 else True
+                    # 动态巡检恒定开启轻量 COCO 补盲（~8.5ms/路）；纯静态巡检关闭 COCO 消假移动并提高检测/OCR 帧率
                     snap = self._run_fast_detect(
                         detector, cam_imgs, cam_infos, ex, ey, eyaw, skips,
-                        queue_ocr=True, epoch=ep, coco_detector=coco_det, coco_cams={"0", "1", "2", "3"},
+                        queue_ocr=True, epoch=ep,
+                        coco_detector=(coco_det if use_coco else None),
+                        coco_cams=({"0", "1", "2", "3"} if use_coco else set()),
                     )
                     with self._lock:
                         if self._epoch == ep:

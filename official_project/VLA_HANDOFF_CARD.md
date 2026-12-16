@@ -1,10 +1,11 @@
 # AIC 仿真赛 · 套二 VLA 研发续接交接卡
 
-> **更新时间**：2026-12-14 22:55  
-> **前序会话**：`3f2f8f4d-735b-4f4d-9595-73f463acb6ee`（更早：`5e2a0768-86df-47bf-9c2a-dd04fb353490`）  
+> **更新时间**：2026-12-15 11:12  
+> **前序会话**：`98cf092f-18cd-4705-bf78-6a95d8926ec5`（更早：`3f2f8f4d-735b-4f4d-9595-73f463acb6ee`）  
 > **外部批量实测会话**：`cf6185e6-7b0d-4039-a273-f909cb4a2697`（已干净收尾，无残留 `SmartCar.exe` / `vla_main.py`；**未经用户明确指令绝不发消息或启动仿真器**）  
-> **团队 GitHub 仓库**：`https://github.com/dawn188-ctrl/aic`（同步至最新第八轮改动）  
-> **当前节点**：第七轮（全周侧相 COCO 补盲 + 弯外侧相机优先轮询 + 大半径平滑过弯 + 斜向交汇让行）真机实测在`功能区合规检测任务（三）`取得 **`1148.83` 分（榜单第 12 名、`51.06 s` 零碰撞）**、`停车区违规检测任务（三）` 取得 `58.16 s` 零碰撞；第八轮（`文本导航与规范停车任务` 独立 2 档 `7.50 m/s = 27.0 km/h` 高速巡航，默认关闭与巡检任务硬隔离）已落地并通过双环境 `py_compile` (`0/0`)、**32/32 离线单测全绿**（`10.02 s`）、`HYGIENE_OK`、套一基线零改动；**第八轮高速巡航待真机实测验收**。
+> **团队 GitHub 仓库**：`https://github.com/dawn188-ctrl/aic`（远端 `main` 停在第八轮 `7867b45`；第九~十轮 3 入口彻底独立瘦身与修复**待真机验证后再推送**）  
+> **最新赛制确认（用户 12/14 23:27 同步）**：不再限制单脚本打通全部场景，**允许不同场景使用独立入口脚本运行**（但各场景内部仍严禁针对训练场硬编码坐标/车数/编号，必须保持正赛泛化性）。  
+> **当前节点**：已完成 **3 个 VLA 独立目录彻底物理隔离 + 瘦身**（`vla_dynamic_frozen/`、`vla_static/`、`vla_textnav/`，仅共享只读 `models/` 权重）、34/34 离线单测全绿、双环境 17 文件 `py_compile` (`0/0`)、`HYGIENE_OK`；另已为队友实测包 `厂仓V1V2_VLA_实测包_20261215_R2` 配好独立 `.venv312` 并通过 `00_check.bat` 自检。套一基线零改动。
 
 ---
 
@@ -35,17 +36,18 @@
 
 | 文件 / 目录 | 规模 | 说明 |
 |---|---:|---|
-| `E:\AIC\official_project\vla_parser.py` | 356 行 | 文本导航 A.4 切片 + 功能区规则解析 + 贴纸归一化 |
-| `E:\AIC\official_project\vla_vision.py` | 1302 行 | `VLADetector` + 全周四路 `CocoVehicleDetector` 补盲 + 弯外侧相机优先轮询 + 异步双线程 RapidOCR（黄牌镜像对决 `<0.95`）+ `is_road_barrier_box` 红水马物理顶高纠偏 |
-| `E:\AIC\official_project\vla_main.py` | 1762 行 | 主控循环、`VLAChassis`（含 `vel_y` 零延迟侧推/侧滑闭环、独立 2 档升档/驻停降档状态机 `allow_high_gear` 默认关、高速制动/转向/前瞻压速保护）、`follow_rollout`（大半径圆角、斜向交汇提前让行、内场后追侧逃、开放区 `zone_out_pen`） |
-| `E:\AIC\official_project\vla_tasks.py` | 3389 行 | 三类任务状态机、`moving_latched` 移动车持续闩锁、转角速度噪声补偿、水马入轨前拦截、3 圆盘远离倒车放行、自适应大圆角巡检环与弯外侧视觉调度、文本导航 2 档高速开关与 `>5 m/s` 动态制动走廊缩放 |
-| `E:\AIC\official_project\tests\test_vla_offline.py` | 3080 行 | 32 项离线单测与真实帧回归门禁（当前 **32/32 OK，10.02 s**） |
-| `E:\AIC\official_project\models\vla_det.onnx` / `yolox_nano.onnx` | 10.7 / 3.7 MB | 定制 4 类主模型 + Megvii Apache-2.0 COCO 车辆补盲模型（CPU 4 线程） |
-| `E:\AIC\official_project\logs\vla_retest3_report.md` | — | 复测三 15 局基线报告（随后已完成第四~六轮修复） |
+| `E:\AIC\official_project\run_vla_dynamic.bat` + `vla_dynamic_frozen\` | 6,932 行（4 文件封存） | **入口 1（带移动 SUV 动态巡检封存版）**：100% 锁死 `1148.83` 分 / `58 s` 零碰撞高分代码，共享 `models\` 权重，**严禁在静态/文本导航会话修改此目录** |
+| `E:\AIC\official_project\run_vla_static.bat` + `vla_static\` | 4,355 行（**-38.4%**） | **入口 2（纯静态巡检瘦身独立版）**：`main=1196 / tasks=1978 / vision=1051 / parser=130`，彻底删除文本导航、2 档高速、COCO 补盲与移动车卡尔曼/侧逃/流向翻转代码 |
+| `E:\AIC\official_project\run_vla_textnav.bat` + `vla_textnav\` | 3,446 行（**-51.3%**） | **入口 3（文本导航 2 档高速瘦身独立版）**：`main=1174 / tasks=1192 / vision=854 / parser=226`，彻底删除巡检底座、圆角跑道、阿克曼 rollout 与贴纸/颜色/三轮车识别代码 |
+| `E:\AIC\official_project\vla_*.py` + `run_vla.bat` | 7,070 行（统一兼容参考） | 根目录原三合一基线代码，留作历史对照与旧单测兼容，3 个专责会话调优改各自独立目录即可 |
+| `E:\AIC\official_project\tests\test_vla_offline.py` | 3,413 行 | 34 项离线单测与三独立包回归门禁（当前 **34/34 OK，16.06 s**） |
+| `E:\AIC\official_project\models\vla_det.onnx` / `yolox_nano.onnx` | 10.7 / 3.7 MB | 定制 4 类主模型 + Megvii Apache-2.0 COCO 车辆补盲模型（仅只读共享，CPU 4 线程） |
+| `E:\AIC\official_project\厂仓V1V2_VLA_实测包_20261215_R2\厂仓V1V2_VLA_实测包_20261215_R2\` | 独立 `.venv312` | **队友厂仓 v1/v2 + VLA 实测包**：已配好同目录 `.venv312`（`metacar 0.4.0` + `metacar-multiagent 0.1.4` + `rapidocr 3.10.1` 含 3 模型），`00_check.bat` 返回 `0`、`py_compile` 全过，未动源码与主 `.venv312`（注意 `logistics\main.py` 未清代理，开系统代理时需留意） |
+| `E:\AIC\official_project\logs\vla_retest3_report.md` | — | 复测三 15 局基线报告（随后已完成第四~十轮迭代） |
 
 ---
 
-## 三、已落地的第四~八轮关键迭代（全部通过 32/32 离线门禁）
+## 三、已落地的第四~十轮关键迭代（全部通过 34/34 离线门禁）
 
 1. **第四轮（对准复测三 15 局报告与 `停车区违规检测任务（三）` 1100+ 历史对标）**：
    - **移动车持续闩锁 `moving_latched`**（`vla_tasks.py`）：确认移动车后多相机切换/过弯期间不熄火（直到卡尔曼观测连续停稳 `>= 1.4 s` 才解闩），期间禁吸邻车贴纸/禁冻锚点。
@@ -65,24 +67,32 @@
    - **全周侧相 COCO 补盲 + 转向驱动侧相优先轮询**（`vla_vision.py` / `vla_tasks.py`）：巡检四路（前/左/右/后）统一开启轻量 COCO 车辆补盲（`~8.5 ms/帧`）；右转优先拉高左相机 `cam2`（40%/40%/20%），左转优先拉高右相机 `cam1`，提前捕获斜后方来车。
    - **自适应大半径圆角 + 过弯流畅度 + 斜向交汇让行**（`vla_main.py` / `vla_tasks.py`）：圆角上限放宽至 `0.62`（50×50 场 `r=7.56 m`，40×40/30×30 场 `r=5.5 m`），正常过弯侧向包络 `1.15 -> 1.28`，同车道后追收窄至 `cos_rel > 0.52` 并将斜向交汇前瞻延至 `21 m / 3.5 s`。
    - **真机成绩**：`功能区合规检测任务（三）` 实测连续两局零碰撞 `51.06 s`（**1148.83 分，榜单第 12 名**）与 `51.99 s`（`peak_|raw_a|=2.92`）；`停车区违规检测任务（三）` 零碰撞 `58.16 s`（`peak_|raw_a|=3.16`）。
-5. **第八轮（`文本导航与规范停车任务` 独立 2 档高速巡航，待真机实测）**：
-   - **与巡检任务硬隔离**：`VLAChassis.drive_to_target` / `follow_rollout` 新增硬开关 `allow_high_gear: bool = False`（巡检场景默认关闭，完全不进入 2 档代码路径）；仅 `TextNavTask` 宽路巡航开启，限速 `V_TEXT_HIGH_MAX = 7.50 m/s`（`27.0 km/h`，严格留足 `< 30 km/h` 余量）。
-   - **移植套一成熟 1→2 升档状态机 + 高速安全约束**：复用 `main.py` 经真机验证的 `0.805` 升档脉冲 + `0.25 s` 切档断油 + 2 档缓升油门（`STAGE2_MAX_THR = 0.14`）与 2 档驻停再起步防失速检测；补齐高速轻刹上限（`<= 0.046`）、高速小舵保护（`<= 0.16`）、`12~28 m` 距离加权入弯前瞻压速及 `> 5 m/s` 动态障碍制动走廊缩放（`test_retest8` 覆盖）。
+5. **第八轮（`文本导航与规范停车任务` 独立 2 档高速巡航，已初测 EP 3 快 11.3 s）**：
+   - 独立 `allow_high_gear: bool = False` 硬隔离；EP 3（锦汇华庭 B 栋一单元门口）实测 `t=41.84 s` 停稳 / `45.8 s` 结算、`peak_|raw_a|=2.58`，比旧版 1 档同题快 `11.3 s`。
+6. **第九轮（3 独立入口隔离 + 静态巡检与文本导航 6 项真机根因修复，33/33 全绿待真机复测）**：
+   - **入口 1 独立封存**：`vla_dynamic_frozen\` + `run_vla_dynamic.bat` 锁死高分动态巡检版。
+   - **入口 2 纯静态巡检**（`run_vla_static.bat` / `--profile static`）：关侧相 COCO 与移动车闩锁（零假移动、提帧率）；修复 `停车区违规检测任务（二）` 侧翼贴膨胀圈 90 s 倒车乒乓死锁（`_reverse_arc_clearance` 侧翼切向脱困放行 + `rear_clr` 区分移动/静态）；修复 `功能区合规检测任务（一/二）` 已稳锁车邻近影子轨重复 `CHASE_LEG` 烧 25~38 s 时间分。
+   - **入口 3 文本导航 2 档高速**（`run_vla_textnav.bat`）：25 m 前向路障/微绕后 3 s 主动压速 `<= 4.0 m/s` + 0.45 s 高速微绕节流 + 14 m 单帧近距路障提前制动；弯道前瞻减速度对齐实车（`0.95 m/s²`）、短距车位（`<= 45 m`）禁升 2 档、偏航纠偏提至 2 次、低速出弯接油提至 `0.028/s`；2 档巡航油门按动力组自适配消 7.72 漂移；`ROUND_RESTART` 清零日志时钟并免疫首秒 Unity 瞬移速度尖峰（`test_retest9` 覆盖）。
+7. **第十轮（三入口彻底目录物理隔离 + 去交叉冗余瘦身，34/34 全绿可并行调优）**：
+   - 将入口 2 与入口 3 从共享根目录拆为完全独立的 **`vla_static\`**（`4,355` 行，砍掉 2,715 行跨场景代码）与 **`vla_textnav\`**（`3,446` 行，砍掉 3,624 行跨场景代码），仅共享只读 `models\` 权重；`run_vla_static.bat` 与 `run_vla_textnav.bat` 分别直连各自目录，新增 `test_retest10_standalone_slim_static_and_textnav_packages` 子进程隔离验证。
 
 ---
 
-## 四、新会话接手后的下一步行动
+## 四、三个独立专责会话、队友包与标准离线门禁
 
-1. **待用户决定先做哪一项**（未经明确授权不启动模拟器、不发消息给 `cf6185e6-7b0d-4039-a273-f909cb4a2697`）：
-   - **真机验证第八轮改动**：实测 `文本导航与规范停车任务（一/二/四）`，重点检查：
-     1. 直道 1→2 升档触发及 2 档巡航最高速是否稳定在 `6.5~7.5 m/s`（`23~27 km/h`），切档与高速刹车是否满足 `peak_|raw_a| <= 4.5 m/s²`；
-     2. 接近弯道与终点目标前能否平顺降速切入低速段并零碰撞停稳。
-   - **巡检回归抽查**：确认 `功能区合规检测任务（三）` 与 `停车区违规检测任务（三）` 在硬隔离下行为零回退。
-2. **每次修改后的标准离线验证命令**：
+1. **三个 VLA 专责会话彻底物理目录隔离，互不越界、可安全并行改代码**（均严禁修改套一基线，未经明确授权不启动 `SmartCar.exe` / 不向外部实测会话发消息）：
+   - **会话 1（带移动 SUV 动态巡检）**（`e4697a30-7b2f-470f-8ed6-426886a1ca51`）：只负责 `vla_dynamic_frozen\` 与 `run_vla_dynamic.bat`（当前已封存 1148.83 分高分基线，除非用户明确要冲更高分，否则保持只读不破稳）。
+   - **会话 2（纯静态巡检）**（`9992df64-927e-41b7-80ca-dec84ebde326`）：只负责 **`vla_static\`** 与 `run_vla_static.bat`（待真机复测与提速 `停车区违规检测任务（一/二）` 与 `功能区合规检测任务（一/二）`）。
+   - **会话 3（文本导航 2 档高速）**（`c1296494-9b13-43c2-b7b8-31f957a6dcec`）：只负责 **`vla_textnav\`** 与 `run_vla_textnav.bat`（待真机复测与调优 `文本导航与规范停车任务（一/二/四）`）。
+2. **当前待办（新会话可直接承接）**：
+   - 待用户真机实测 `run_vla_static.bat`、`run_vla_textnav.bat` 及队友实测包（`01_logistics.bat` / `04_vla.bat`），根据实测日志/成绩继续调优或排查；
+   - 待真机验证稳定后，按用户指示将第九~十轮改动推送到 `dawn188-ctrl/aic`（不推送临时大虚拟环境目录）。
+3. **每次修改后的标准离线验证命令**：
    ```powershell
    Set-Location E:\AIC\official_project
-   $files = @(Get-ChildItem -File -Filter 'vla_*.py' | ForEach-Object { $_.FullName }) + @((Resolve-Path 'tests\test_vla_offline.py').Path)
-   .\.venv312\Scripts\python.exe -B -m py_compile @files
-   .\.venv\Scripts\python.exe -B -m py_compile @files
+   $files = @('vla_*.py','vla_dynamic_frozen\vla_*.py','vla_static\vla_*.py','vla_textnav\vla_*.py') | ForEach-Object { Get-ChildItem -File $_ | ForEach-Object { $_.FullName } }
+   $files += (Resolve-Path 'tests\test_vla_offline.py').Path
+   .\.venv312\Scripts\python.exe -B -m py_compile $files
+   .\.venv\Scripts\python.exe -B -m py_compile $files
    .\.venv312\Scripts\python.exe -B -m unittest tests.test_vla_offline -v
    ```

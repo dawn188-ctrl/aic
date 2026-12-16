@@ -805,9 +805,12 @@ def evaluate_dynamic_guard(
         oy = tr.y + vy * eff_age
         threats.append((ox, oy, vx, vy, is_mov, 1.50))
 
-    # 纳入已确认锥桶与红色水马（窄走廊静态防护）
+    # 纳入已确认锥桶与红色水马（窄走廊静态防护；高速 >4.2m/s 下放宽近距单帧水马/锥桶提前 1 帧预警）
+    v_ego_pre = max(0.0, speed)
     for ob in (road_obstacles or []):
-        if (now_t - ob.last_seen_t) > ROAD_OBS_HOLD_S or not ob.is_confirmed():
+        if (now_t - ob.last_seen_t) > ROAD_OBS_HOLD_S:
+            continue
+        if not (ob.is_confirmed() or (v_ego_pre > 4.2 and ob.min_dist_m <= 14.0)):
             continue
         lat_half = 1.45 if ob.kind == "barrier" else 1.15
         threats.append((ob.x, ob.y, 0.0, 0.0, False, lat_half))
@@ -942,6 +945,7 @@ class TextNavTask(BaseVLATask):
         self._next_dyn_tid = 1
         self.last_front_req_t = -1.0
         self.last_local_replan_t = -99.0
+        self.last_swerve_t = -99.0
         self.static_block_timer = 0.0
 
     def on_round_restart(self, msg: SimCarMsg):
@@ -950,6 +954,7 @@ class TextNavTask(BaseVLATask):
         self.last_door_req_t = -1.0
         self.last_front_req_t = -1.0
         self.last_local_replan_t = -99.0
+        self.last_swerve_t = -99.0
         self.static_block_timer = 0.0
         self.dyn_tracks.clear()
         self.road_obstacles.clear()
@@ -1127,11 +1132,45 @@ class TextNavTask(BaseVLATask):
             reason, x, y, bx, by, len(self.blocked_rects),
         )
 
-    def _path_obstructed_ahead(self, x: float, y: float, now_t: float) -> bool:
-        """检测前方 16 m 路径上是否新落入锥桶/水马/静止车，需触发顺滑微绕重规划。"""
+    def _has_obstacle_ahead_corridor(
+        self, x: float, y: float, yaw: float, now_t: float, max_d: float = 25.0
+    ) -> bool:
+        """检测前向宽走廊 (<=25m) 内是否存在道路锥桶/水马或占道静车，用于高速段提前退回 4.0 m/s 安全绕障。"""
+        c, s = math.cos(yaw), math.sin(yaw)
+        gx, gy = self.goal_xy if self.goal_xy is not None else (1e9, 1e9)
+        for ob in self.road_obstacles:
+            if (now_t - ob.last_seen_t) > ROAD_OBS_HOLD_S:
+                continue
+            if math.hypot(ob.x - gx, ob.y - gy) <= 2.8:
+                continue
+            dx, dy = ob.x - x, ob.y - y
+            lon = dx * c + dy * s
+            lat = -dx * s + dy * c
+            if 0.5 <= lon <= max_d and abs(lat) <= 4.5:
+                return True
+        for tr in self.dyn_tracks:
+            if tr.is_moving() or tr.seen_frames < 2 or (now_t - tr.last_seen_t) > 2.5:
+                continue
+            if math.hypot(tr.x - gx, tr.y - gy) <= 3.2:
+                continue
+            dx, dy = tr.x - x, tr.y - y
+            lon = dx * c + dy * s
+            lat = -dx * s + dy * c
+            if 0.5 <= lon <= max_d and abs(lat) <= 3.8:
+                return True
+        return False
+
+    def _path_obstructed_ahead(self, x: float, y: float, now_t: float, fast: bool = False) -> bool:
+        """检测前方 22 m 路径上是否新落入锥桶/水马/静止车，需触发顺滑微绕重规划。"""
         if not self.path:
             return False
         circles = self._nav_obstacle_circles(now_t)
+        if fast:
+            gx, gy = self.goal_xy if self.goal_xy is not None else (1e9, 1e9)
+            for ob in self.road_obstacles:
+                if (now_t - ob.last_seen_t) <= ROAD_OBS_HOLD_S and (not ob.is_confirmed()) and ob.min_dist_m <= 14.5:
+                    if math.hypot(ob.x - gx, ob.y - gy) > 2.8:
+                        circles.append((ob.x, ob.y, 0.75 if ob.kind == "barrier" else 0.40))
         if not circles:
             return False
         near_i = min(range(len(self.path)), key=lambda i: (self.path[i][0] - x) ** 2 + (self.path[i][1] - y) ** 2)
@@ -1442,23 +1481,36 @@ class TextNavTask(BaseVLATask):
                 self.static_block_timer = 0.0
 
             dist_goal = math.hypot(self.goal_xy[0] - x, self.goal_xy[1] - y)
-            # 文本导航宽路直道启用 2 挡高速巡航（稳低于 30km/h 且严格服从路牌限速×0.90），巡检类不受任何影响
+            # 文本导航宽路直道启用 2 挡高速巡航（稳低于 30km/h 且严格服从路牌限速×0.90）；遇前方路障/微绕/短距车位提前退回可控速度
             v_lim = min(V_TEXT_HIGH_MAX, self.spec.speed_limit_mps * 0.90)
-            tight = self.spec.is_parking_slot and dist_goal < 10.0
+            obs_slow = self._has_obstacle_ahead_corridor(x, y, yaw, now_t) or ((now_t - self.last_swerve_t) <= 3.0)
+            if obs_slow:
+                v_lim = min(v_lim, 4.0)
+            tight_d = 16.0 if (getattr(chassis, "in_high_gear", False) or abs(speed) > 4.5) else 10.0
+            tight = self.spec.is_parking_slot and dist_goal < tight_d
             if tight:
                 v_lim = min(v_lim, V_ALIGN_MAX)
-            allow_hg = (not tight) and (v_lim > 5.0)
+            allow_hg = (
+                (not tight)
+                and (not obs_slow)
+                and (v_lim > 5.0)
+                and ((not self.spec.is_parking_slot) or dist_goal > 45.0)
+            )
 
-            # 前视单个锥桶/水马/占道车平滑微绕（保留空车位末段直入主干不动）
-            if not tight and dist_goal > 3.8 and (now_t - self.last_local_replan_t) >= LOCAL_REPLAN_PERIOD_S:
-                if self._path_obstructed_ahead(x, y, now_t):
+            # 前视单个锥桶/水马/占道车平滑微绕（高速段缩短节流至 0.45s 防盲冲；保留空车位末段直入主干不动）
+            replan_period = 0.45 if abs(speed) > 4.2 else LOCAL_REPLAN_PERIOD_S
+            if not tight and dist_goal > 3.8 and (now_t - self.last_local_replan_t) >= replan_period:
+                if self._path_obstructed_ahead(x, y, now_t, fast=(abs(speed) > 4.2)):
                     self.last_local_replan_t = now_t
+                    self.last_swerve_t = now_t
                     self.path = self._plan_with_obstacles((x, y), self.goal_xy, now_t)
+                    v_lim = min(v_lim, 4.0)
+                    allow_hg = False
                     logger.info("TEXT_LOCAL_SWERVE ego=(%.1f,%.1f) obs=%d pts=%d", x, y, len(self.road_obstacles), len(self.path))
 
             stop_tol = SLOT_STOP_TOL_M if self.spec.is_parking_slot else DOOR_STOP_TOL_M
             if dist_goal <= stop_tol and abs(speed) <= 0.18:
-                if self.spec.is_parking_slot and self.slot_yaw is not None and self.slot_realign_tries < 1:
+                if self.spec.is_parking_slot and self.slot_yaw is not None and self.slot_realign_tries < 2:
                     yerr = min(abs(wrap_pi(yaw - self.slot_yaw)), abs(wrap_pi(yaw - self.slot_yaw - math.pi)))
                     if yerr > SLOT_YAW_TOL_RAD or dist_goal > 0.55:
                         self.slot_realign_tries += 1
@@ -1553,9 +1605,10 @@ class TextNavTask(BaseVLATask):
 class _BasePatrolTask(BaseVLATask):
     """停车区违规检测与功能区合规审查共用的巡检骨架（严守巡完前 vla_extension=None）。"""
 
-    def __init__(self, static_data: SceneStaticData, vision: AsyncVisionWorker):
+    def __init__(self, static_data: SceneStaticData, vision: AsyncVisionWorker, static_mode: bool = False):
         self.static_data = static_data
         self.vision = vision
+        self.static_mode = bool(static_mode)
         self.regions = list(static_data.vla_extension.regions or []) if static_data.vla_extension else []
         self.target_rect: RectObstacle | None = None
         self.avoid_rects: list[RectObstacle] = []
@@ -1857,6 +1910,9 @@ class _BasePatrolTask(BaseVLATask):
                 prev_ok = best_tr.is_id_confirmed()
                 prev_mov = best_tr.is_moving()
                 best_tr.update(item, snap.ego_x, snap.ego_y, now_t=t_cur, ego_yaw=snap.ego_yaw)
+                if self.static_mode:
+                    best_tr.moving_frames = 0
+                    best_tr.moving_latched = False
                 if best_tr.is_moving():
                     self._accumulate_flow_vote(best_tr)
                 if not prev_mov and best_tr.is_moving():
@@ -1972,7 +2028,7 @@ class _BasePatrolTask(BaseVLATask):
         moving_cars: list[tuple[float, float, float, float, float]] = []
         for tr in self.tracks:
             age = now_t - tr.last_seen_t
-            if tr.is_moving():
+            if (not self.static_mode) and tr.is_moving():
                 # 移动 SUV 单目掉帧短时保持（1.8 s），前 0.8 s 常速外推，其后温和阻尼防过冲
                 if age <= TRACK_MOVING_HOLD_S:
                     vx, vy = tr.velocity()
@@ -2036,7 +2092,7 @@ class _BasePatrolTask(BaseVLATask):
 
     def _maybe_flip_loop_coflow(self, x: float, y: float, yaw: float):
         """入环前或刚入环 (<=14m) 探测到逆流动态车流时，原地顺流翻转巡检环，将迎面对冲变为同向跟流。"""
-        if self.loop_dir_flipped or not self.loop_pts or not self.loop_closed:
+        if self.static_mode or self.loop_dir_flipped or not self.loop_pts or not self.loop_closed:
             return
         if self.entered_loop and self.loop_travel_m > 14.0:
             return
@@ -2208,7 +2264,18 @@ class _BasePatrolTask(BaseVLATask):
 
     def _track_needs_reverify(self, tr: _PatrolTrack, sid_counts: dict[str, int], dom_p: str | None) -> bool:
         """统一判定已锁号车是否仍需近景复核（前缀异常、重号、异号高置信冲突或低置信非特写读数）。"""
-        near_car = self._find_registry_car(tr.x, tr.y, 3.8)
+        reg_rad = 4.2 if self.static_mode else 3.8
+        near_car = self._find_registry_car(tr.x, tr.y, reg_rad)
+        # 若永久档案里同位静止车已高置信稳锁且无冲突/无重号/无前缀异常，不再回头复追该车的单帧影子轨
+        if near_car is not None and near_car.is_confirmed() and not self._registry_is_moving(near_car):
+            nsid, _, nmconf, _, _ = near_car.best_sticker()
+            if (
+                near_car.is_ocr_settled()
+                and not near_car.has_sticker_conflict()
+                and not self._is_prefix_outlier(nsid, nmconf, dom_p)
+                and sid_counts.get(nsid or "", 0) <= 1
+            ):
+                return False
         if tr.is_id_confirmed():
             sid, n_hits, mconf, mpw = tr.best_sticker()
             if self._is_prefix_outlier(sid, mconf, dom_p):
@@ -2261,10 +2328,11 @@ class _BasePatrolTask(BaseVLATask):
                 for ob in self.road_obstacles
             ):
                 return False
-            has_conf = tr.is_id_confirmed() or self._confirmed_in_registry_near(tr.x, tr.y, rad=3.8)
+            reg_rad = 4.2 if self.static_mode else 3.8
+            has_conf = tr.is_id_confirmed() or self._confirmed_in_registry_near(tr.x, tr.y, rad=reg_rad)
             if has_conf:
                 if tr.chase_attempts > 0:
-                    near_car = self._find_registry_car(tr.x, tr.y, 3.8)
+                    near_car = self._find_registry_car(tr.x, tr.y, reg_rad)
                     sid = tr.best_sticker()[0] if tr.is_id_confirmed() else (near_car.best_sticker()[0] if near_car else None)
                     mconf = tr.best_sticker()[2] if tr.is_id_confirmed() else (near_car.best_sticker()[2] if near_car else 1.0)
                     return self._is_prefix_outlier(sid, mconf, dom_p) or bool(sid and sid_counts.get(sid, 0) > 1)
@@ -2533,33 +2601,41 @@ class _BasePatrolTask(BaseVLATask):
                     if sid is not None and sid_counts.get(sid, 0) <= 1 and not self._is_prefix_outlier(sid, mconf, dom_p):
                         if not any(math.hypot(tr.x - lx, tr.y - ly) <= 3.0 for lx, ly in locked_pts):
                             locked_pts.append((tr.x, tr.y))
-            rear_prio = (
+            rear_prio = (not self.static_mode) and (
                 self.flow_votes_cw > 0.0
                 or self.flow_votes_ccw > 0.0
                 or any(tr.is_moving() for tr in self.tracks)
             )
-            # 动态车流转弯时将外侧来车侧相机（右转看左 cam2、左转看右 cam1）纳入高优轮询，消除入弯侧后盲区
+            # 动态车流转弯时将外侧来车侧相机（右转看左 cam2、左转看右 cam1）纳入高优轮询；纯静态模式关闭 COCO 提帧率
             priority_side: str | None = None
             if rear_prio:
                 if steer >= 0.15:
                     priority_side = "2"
                 elif steer <= -0.15:
                     priority_side = "1"
+            use_coco = not self.static_mode
             try:
                 ok = self.vision.submit_patrol(
                     cam_imgs, cam_infos, x, y, yaw,
                     skip_world_pts=locked_pts, rear_priority=rear_prio, priority_side=priority_side,
+                    use_coco=use_coco,
                 )
             except TypeError:
                 try:
                     ok = self.vision.submit_patrol(
-                        cam_imgs, cam_infos, x, y, yaw, skip_world_pts=locked_pts, rear_priority=rear_prio
+                        cam_imgs, cam_infos, x, y, yaw,
+                        skip_world_pts=locked_pts, rear_priority=rear_prio, priority_side=priority_side,
                     )
                 except TypeError:
                     try:
-                        ok = self.vision.submit_patrol(cam_imgs, cam_infos, x, y, yaw, skip_world_pts=locked_pts)
+                        ok = self.vision.submit_patrol(
+                            cam_imgs, cam_infos, x, y, yaw, skip_world_pts=locked_pts, rear_priority=rear_prio
+                        )
                     except TypeError:
-                        ok = self.vision.submit_patrol(cam_imgs, cam_infos, x, y, yaw)
+                        try:
+                            ok = self.vision.submit_patrol(cam_imgs, cam_infos, x, y, yaw, skip_world_pts=locked_pts)
+                        except TypeError:
+                            ok = self.vision.submit_patrol(cam_imgs, cam_infos, x, y, yaw)
             if ok:
                 self.last_vision_req_t = now_t
 
@@ -2597,6 +2673,9 @@ class _BasePatrolTask(BaseVLATask):
             else None
         )
         min_clr = 99.0
+        min_st_raw = 99.0
+        min_bd_clr = 99.0
+        end_tail_st = start_st_clrs[1]
         for i in range(1, n_steps + 1):
             mid_yaw = ayaw + 0.5 * dyaw_per_m * step
             ax -= step * math.cos(mid_yaw)
@@ -2605,7 +2684,12 @@ class _BasePatrolTask(BaseVLATask):
             ca, sa = math.cos(ayaw), math.sin(ayaw)
             t_arc = (i * step) / max(0.8, V_REVERSE)
             for disk_i, (px, py) in enumerate(((ax, ay), (ax - 1.55 * ca, ay - 1.55 * sa), (ax + 1.35 * ca, ay + 1.35 * sa))):
-                c_st = point_min_clearance(px, py, self.avoid_rects, static_cars) - ego_disk_r
+                c_raw = point_min_clearance(px, py, self.avoid_rects, static_cars) - ego_disk_r
+                if c_raw < min_st_raw:
+                    min_st_raw = c_raw
+                if i == n_steps and disk_i == 1:
+                    end_tail_st = c_raw
+                c_st = c_raw
                 if start_st_clrs[disk_i] < 0.25:
                     tol_inc = -0.08 if disk_i == 2 else 0.02
                     if c_st >= start_st_clrs[disk_i] + tol_inc:
@@ -2616,6 +2700,8 @@ class _BasePatrolTask(BaseVLATask):
                     c_bd = -rect_clearance(px, py, bounds_rect) - ego_disk_r
                     if start_bd_clrs is not None and start_bd_clrs[disk_i] < 0.20 and c_bd >= start_bd_clrs[disk_i] + 0.05:
                         c_bd = max(c_bd, 0.25)
+                    if c_bd < min_bd_clr:
+                        min_bd_clr = c_bd
                     if c_bd < min_clr:
                         min_clr = c_bd
                 for ox, oy, vx, vy, mrad in moving_cars:
@@ -2623,6 +2709,14 @@ class _BasePatrolTask(BaseVLATask):
                         c_mv = math.hypot(px - (ox + vx * t_e), py - (oy + vy * t_e)) - (mrad + ego_disk_r)
                         if c_mv < min_clr:
                             min_clr = c_mv
+        # 侧翼贴近膨胀静车圈 (r=2.15+1.10=3.25m) 时的切向脱困放行：无移动车、不出界、车尾严格倒向开阔区且物理净距充足 (min_st_raw>=-0.35即心距>=2.90m)
+        if (
+            (not moving_cars)
+            and min_bd_clr >= 0.0
+            and min_st_raw >= -0.35
+            and end_tail_st >= start_st_clrs[1] + 0.15
+        ):
+            min_clr = max(min_clr, 0.25)
         return min_clr
 
     def _try_moving_evade_rev(
@@ -2722,21 +2816,31 @@ class _BasePatrolTask(BaseVLATask):
                 bd_rear = -rect_clearance(rx_b, ry_b, rev_bounds)
                 if not (bd_ego < 1.35 and bd_rear > bd_ego + 0.15):
                     rear_clr = min(rear_clr, bd_rear)
+            rear_mov_clr = 99.0
             for ox, oy, vx, vy, mrad in moving_cars:
                 for t_r in (0.0, 0.6, 1.2):
-                    rear_clr = min(rear_clr, math.hypot(rx_b - (ox + vx * t_r), ry_b - (oy + vy * t_r)) - mrad)
+                    c_rm = math.hypot(rx_b - (ox + vx * t_r), ry_b - (oy + vy * t_r)) - mrad
+                    rear_mov_clr = min(rear_mov_clr, c_rm)
+                    rear_clr = min(rear_clr, c_rm)
             arc_clr = self._reverse_arc_clearance(
                 x, y, yaw, self.rev_steer, min(1.2, max(0.5, rem)), static_cars, moving_cars, rev_bounds
             )
-            rear_blocked = (rear_clr < 1.35 or arc_clr < 0.10) and (moved >= 0.45 or elapsed_rev >= 0.9)
+            # 后向无移动车且整条倒车弧净空/严格远离静态膨胀圈时放行倒车（仅紧贴 <0.65m 或弧线恶化才拦截），根治 0m 乒乓死锁
+            rear_mov_close = rear_mov_clr < 1.35
+            rear_clr_lim = 1.35 if (rear_mov_close or arc_clr < 0.15) else 0.65
+            arc_lim = -0.08 if (self.rev_abort_streak >= 2 and not moving_cars and rear_clr >= 0.65) else 0.10
+            rear_blocked = (rear_clr < rear_clr_lim or arc_clr < arc_lim) and (moved >= 0.45 or elapsed_rev >= 0.9)
             if rear_blocked and moved < 0.85 and not self.rev_flipped:
                 # 倒车初段首遇后向守卫时先试切反舵/直退安全弧，避免原地反复退出死磨
                 alt_st, alt_clr = None, -99.0
-                for cand_st in (-self.rev_steer, 0.0):
+                for cand_st in (-self.rev_steer, 0.0, 0.85, -0.85):
+                    if abs(cand_st - self.rev_steer) < 0.05:
+                        continue
                     c_alt = self._reverse_arc_clearance(x, y, yaw, cand_st, 1.6, static_cars, moving_cars, rev_bounds)
                     if c_alt > alt_clr:
                         alt_clr, alt_st = c_alt, cand_st
-                if alt_st is not None and alt_clr >= 0.25:
+                alt_req = -0.05 if (self.rev_abort_streak >= 2 and not moving_cars and rear_clr >= 0.65) else 0.25
+                if alt_st is not None and alt_clr >= alt_req:
                     self.rev_steer = alt_st
                     self.rev_flipped = True
                     logger.warning("PATROL_REV_ALT_STEER steer=%.2f arc_clr=%.2f at (%.1f,%.1f)", alt_st, alt_clr, x, y)
@@ -3189,8 +3293,8 @@ class _BasePatrolTask(BaseVLATask):
 class ParkingViolationTask(_BasePatrolTask):
     """任务 2 · 停车区违规检测（识别禁停区违规车辆编号，排除正常停车区，一次性提交 ParkingResult）。"""
 
-    def __init__(self, static_data: SceneStaticData, vision: AsyncVisionWorker):
-        super().__init__(static_data, vision)
+    def __init__(self, static_data: SceneStaticData, vision: AsyncVisionWorker, static_mode: bool = False):
+        super().__init__(static_data, vision, static_mode=static_mode)
         restricted = [region_to_rect(r) for r in self.regions if r.type == RegionType.RESTRICTED_PARKING]
         normal = [region_to_rect(r) for r in self.regions if r.type == RegionType.NORMAL_PARKING]
         self.target_rect = restricted[0] if restricted else None
@@ -3247,8 +3351,8 @@ class ParkingViolationTask(_BasePatrolTask):
 class FunctionZoneTask(_BasePatrolTask):
     """任务 3 · 功能区合规审查（入口读规则牌 + 环巡追车辨色/辨三轮车 + 按 rule_code 提交 FunctionZoneResult）。"""
 
-    def __init__(self, static_data: SceneStaticData, vision: AsyncVisionWorker):
-        super().__init__(static_data, vision)
+    def __init__(self, static_data: SceneStaticData, vision: AsyncVisionWorker, static_mode: bool = False):
+        super().__init__(static_data, vision, static_mode=static_mode)
         fzs = [region_to_rect(r) for r in self.regions if r.type == RegionType.FUNCTION_ZONE]
         self.target_rect = fzs[0] if fzs else None
         self.bounds_rect = self.target_rect
@@ -3428,11 +3532,14 @@ class FunctionZoneTask(_BasePatrolTask):
         return self._step_patrol_body(msg, cam_imgs, cam_infos, chassis, x, y, yaw, speed, dt, now_t)
 
 
-def create_vla_task(kind: str, static_data: SceneStaticData, vision: AsyncVisionWorker) -> BaseVLATask:
+def create_vla_task(
+    kind: str, static_data: SceneStaticData, vision: AsyncVisionWorker, profile: str = "auto"
+) -> BaseVLATask:
+    static_mode = profile == "static"
     if kind == "text_nav":
         return TextNavTask(static_data, vision)
     if kind == "parking_violation":
-        return ParkingViolationTask(static_data, vision)
+        return ParkingViolationTask(static_data, vision, static_mode=static_mode)
     if kind == "function_zone":
-        return FunctionZoneTask(static_data, vision)
+        return FunctionZoneTask(static_data, vision, static_mode=static_mode)
     return BaseVLATask()
