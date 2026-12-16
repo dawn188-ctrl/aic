@@ -1,0 +1,456 @@
+{
+  "analysis": {
+    "captured_at": "2026-12-11 18:15:12",
+    "frames_sampled": 3,
+    "sub_scene_name": "停车区违规检测任务",
+    "sub_scenes_count": 1,
+    "sub_scene_names": [
+      "停车区违规检测任务"
+    ],
+    "time_limit_s": 120.0,
+    "end_point": null,
+    "ego": {
+      "pos": [
+        -0.15,
+        0.0,
+        -0.01
+      ],
+      "ori_xyz": [
+        0.0,
+        -359.98,
+        0.0
+      ],
+      "yaw_deg": -0.0,
+      "speed_mps": -0.006,
+      "gear": "DRIVE",
+      "size_lwh": [
+        4.81,
+        2.18,
+        1.91
+      ]
+    },
+    "ego_start_lane": null,
+    "route_summary": {
+      "count": 0,
+      "length_m": 0.0
+    },
+    "trajectory_summary": {
+      "count": 0,
+      "length_m": 0.0
+    },
+    "roads_summary": {
+      "road_count": 0,
+      "lanes_per_road": [],
+      "lane_widths_m": [],
+      "border_types": [],
+      "stop_line_road_count": 0
+    },
+    "obstacles": [],
+    "traffic_lights": [],
+    "cameras": [
+      {
+        "id": "0",
+        "size": [
+          640,
+          480
+        ],
+        "fov": 120.0
+      },
+      {
+        "id": "1",
+        "size": [
+          640,
+          480
+        ],
+        "fov": 120.0
+      },
+      {
+        "id": "2",
+        "size": [
+          640,
+          480
+        ],
+        "fov": 120.0
+      },
+      {
+        "id": "3",
+        "size": [
+          640,
+          480
+        ],
+        "fov": 120.0
+      }
+    ],
+    "vla": {
+      "buildings": [],
+      "regions": [
+        {
+          "id": "16606",
+          "type": "NORMAL_PARKING",
+          "pos": [
+            26.2,
+            0.0
+          ],
+          "size_lw": [
+            30.0,
+            6.0
+          ]
+        },
+        {
+          "id": "16846",
+          "type": "RESTRICTED_PARKING",
+          "pos": [
+            26.2,
+            21.9
+          ],
+          "size_lw": [
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    }
+  },
+  "static_data": {
+    "route": [],
+    "roads": [],
+    "sub_scenes": [
+      {
+        "name": "停车区违规检测任务",
+        "start_point": null,
+        "end_point": null
+      }
+    ],
+    "vla_extension": {
+      "buildings": [],
+      "regions": [
+        {
+          "id": "16606",
+          "type": 0,
+          "pos_x": 26.2,
+          "pos_y": 0.0,
+          "pos_z": 0.0,
+          "ori_x": 0.0,
+          "ori_y": 0.0,
+          "ori_z": 0.0,
+          "length": 30.0,
+          "width": 6.0
+        },
+        {
+          "id": "16846",
+          "type": 1,
+          "pos_x": 26.2,
+          "pos_y": 21.9,
+          "pos_z": 0.0,
+          "ori_x": 0.0,
+          "ori_y": 0.0,
+          "ori_z": 0.0,
+          "length": 30.0,
+          "width": 30.0
+        }
+      ]
+    }
+  },
+  "first_frame": {
+    "trajectory": [],
+    "pose_gnss": {
+      "pos_x": -0.15,
+      "pos_y": 0.0,
+      "pos_z": -0.01,
+      "vel_x": -0.006,
+      "vel_y": 0.0,
+      "vel_z": -0.245,
+      "ori_x": 0.0,
+      "ori_y": -359.978,
+      "ori_z": 0.0
+    },
+    "main_vehicle": {
+      "id": 16064,
+      "speed": -0.006,
+      "gear": 1,
+      "throttle": 0.0,
+      "brake": 0.0,
+      "steering": 0.0,
+      "length": 4.814,
+      "width": 2.18,
+      "height": 1.908,
+      "left_blinker_on": false,
+      "right_blinker_on": false,
+      "hazard_lights_on": false,
+      "brake_lights_on": false,
+      "headlights_on": false
+    },
+    "sensor": {
+      "ego_rgb_cams": [
+        {
+          "id": "0",
+          "position": {
+            "x": 1.67,
+            "y": 0.0,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 0.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "1",
+          "position": {
+            "x": 0.0,
+            "y": -1.09,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 90.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "2",
+          "position": {
+            "x": 0.0,
+            "y": 1.09,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 270.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "3",
+          "position": {
+            "x": -2.17,
+            "y": 0.0,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 180.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        }
+      ],
+      "v2x_cams": []
+    },
+    "obstacles": [],
+    "traffic_light_groups": [],
+    "scene_status": {
+      "sub_scene_name": "停车区违规检测任务",
+      "used_time": 0.0,
+      "time_limit": 120.0,
+      "end_point": null
+    }
+  },
+  "last_frame": {
+    "trajectory": [],
+    "pose_gnss": {
+      "pos_x": -0.149,
+      "pos_y": 0.0,
+      "pos_z": -0.034,
+      "vel_x": -0.019,
+      "vel_y": 0.0,
+      "vel_z": -0.196,
+      "ori_x": 0.0,
+      "ori_y": -359.738,
+      "ori_z": 0.0
+    },
+    "main_vehicle": {
+      "id": 16064,
+      "speed": -0.019,
+      "gear": 1,
+      "throttle": 0.0,
+      "brake": 1.0,
+      "steering": 0.0,
+      "length": 4.814,
+      "width": 2.18,
+      "height": 1.908,
+      "left_blinker_on": false,
+      "right_blinker_on": false,
+      "hazard_lights_on": false,
+      "brake_lights_on": true,
+      "headlights_on": false
+    },
+    "sensor": {
+      "ego_rgb_cams": [
+        {
+          "id": "0",
+          "position": {
+            "x": 1.67,
+            "y": 0.0,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 0.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "1",
+          "position": {
+            "x": 0.0,
+            "y": -1.09,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 90.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "2",
+          "position": {
+            "x": 0.0,
+            "y": 1.09,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 270.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "3",
+          "position": {
+            "x": -2.17,
+            "y": 0.0,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 180.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        }
+      ],
+      "v2x_cams": []
+    },
+    "obstacles": [],
+    "traffic_light_groups": [],
+    "scene_status": {
+      "sub_scene_name": "停车区违规检测任务",
+      "used_time": 0.0999981,
+      "time_limit": 120.0,
+      "end_point": null
+    }
+  }
+}

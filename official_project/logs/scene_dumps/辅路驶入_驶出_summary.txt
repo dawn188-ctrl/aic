@@ -1,0 +1,10 @@
+=== 场景快照: 辅路驶入、驶出 ===
+采集时间: 2026-12-11 17:47:00 | 采样帧数: 3 | 限时: 100.0s | 子关卡数: 1
+自车起点: pos=[-70.4, 202.8, -0.042] ori=[0.01, -359.78, 46.0] yaw=-46.0° 尺寸=[4.81, 2.18, 1.91]
+终点信息: {'x': -70.4, 'y': -202.8, 'z': 0.0, 'dist_2d_m': 405.6, 'ego_lon_lat': [291.76, -281.75], 'dz_m': 0.04}
+起点车道: {'road_id': '8', 'lane_id': '30', 'dist_to_center_m': 1.123, 'lane_width_m': 4.0, 'lane_count_in_road': 2, 'left_lane_id': '-1', 'right_lane_id': '29', 'left_border': 'SIDE_LINE', 'right_border': 'DASH_LINE', 'traffic_sign': 'NO_SIGN', 'has_stop_line': False, 'successor_ids': ['11']}
+道路汇总: {'road_count': 12, 'lanes_per_road': [2, 4, 5], 'lane_widths_m': [3.5, 4.0, 4.5, 5.1], 'border_types': ['DASH_LINE', 'MIDDLE_LINE', 'SIDE_LINE', 'SOLID_LINE'], 'stop_line_road_count': 0}
+全局路线: {'count': 444, 'length_m': 442.96, 'z_min': 0.0, 'z_max': 0.0, 'max_uphill_deg': 0.0, 'max_downhill_deg': 0.0, 'min_curve_radius_m': 16.57, 'start': {'x': -70.4, 'y': 202.8, 'z': 0.0}, 'end': {'x': -71.81, 'y': -204.16, 'z': 0.0}}
+实时轨迹: {'count': 20, 'length_m': 18.97, 'z_min': 0.0, 'z_max': 0.0, 'max_uphill_deg': 0.0, 'max_downhill_deg': 0.0, 'min_curve_radius_m': 1254.78, 'start': {'x': -70.4, 'y': 202.8, 'z': 0.0}, 'end': {'x': -56.96, 'y': 189.41, 'z': 0.0}}
+障碍物数: 0 (按距离近->远):
+摄像头: [{'id': '0', 'size': [640, 480], 'fov': 60.0}]

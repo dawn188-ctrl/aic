@@ -1,0 +1,23 @@
+=== 场景快照: 无保护左转 ===
+采集时间: 2026-12-11 17:48:41 | 采样帧数: 3 | 限时: 60.0s | 子关卡数: 1
+自车起点: pos=[-1.9, 47.8, -0.042] ori=[0.0, -359.78, 90.0] yaw=-90.0° 尺寸=[4.81, 2.18, 1.91]
+终点信息: {'x': 33.47, 'y': -5.86, 'z': -0.29, 'dist_2d_m': 64.27, 'ego_lon_lat': [53.66, 35.37], 'dz_m': -0.25}
+起点车道: {'road_id': '0', 'lane_id': '1', 'dist_to_center_m': 2.2, 'lane_width_m': 3.75, 'lane_count_in_road': 2, 'left_lane_id': '-1', 'right_lane_id': '0', 'left_border': 'MIDDLE_LINE', 'right_border': 'DASH_LINE', 'traffic_sign': 'NO_SIGN', 'has_stop_line': True, 'successor_ids': ['3', '1', '6', '4']}
+道路汇总: {'road_count': 8, 'lanes_per_road': [2], 'lane_widths_m': [3.75], 'border_types': ['DASH_LINE', 'MIDDLE_LINE', 'SIDE_LINE'], 'stop_line_road_count': 8}
+全局路线: {'count': 81, 'length_m': 79.91, 'z_min': 0.0, 'z_max': 0.0, 'max_uphill_deg': 0.0, 'max_downhill_deg': 0.0, 'min_curve_radius_m': 5.05, 'start': {'x': -1.9, 'y': 47.8, 'z': 0.0}, 'end': {'x': 36.97, 'y': -1.77, 'z': 0.0}}
+实时轨迹: {'count': 20, 'length_m': 18.99, 'z_min': 0.0, 'z_max': 0.0, 'max_uphill_deg': 0.0, 'max_downhill_deg': 0.0, 'min_curve_radius_m': None, 'start': {'x': -1.9, 'y': 47.8, 'z': 0.0}, 'end': {'x': -1.9, 'y': 28.81, 'z': 0.0}}
+障碍物数: 8 (按距离近->远):
+  - [STATIC          ] id=-1 lon/lat=[27.58, 11.57] v=0.0m/s disp=0.0m size=[10.62, 0.42, 10.62] extra=
+  - [STATIC          ] id=-1 lon/lat=[38.13, -18.33] v=0.0m/s disp=0.0m size=[0.42, 10.62, 10.62] extra=
+  - [CAR             ] id=-1615960 lon/lat=[41.8, 7.99] v=0.0m/s disp=0.55m size=[4.0, 1.69, 1.49] extra=None
+  - [CAR             ] id=-1615960 lon/lat=[54.37, 7.23] v=0.0m/s disp=0.54m size=[4.0, 1.69, 1.49] extra=None
+  - [CAR             ] id=-1615960 lon/lat=[57.02, -3.6] v=0.0m/s disp=0.54m size=[4.0, 1.69, 1.49] extra=None
+  - [CAR             ] id=-1615960 lon/lat=[58.9, 7.99] v=0.0m/s disp=0.55m size=[4.0, 1.69, 1.49] extra=None
+  - [STATIC          ] id=-1 lon/lat=[57.47, 22.13] v=0.0m/s disp=0.0m size=[0.42, 10.62, 10.62] extra=
+  - [STATIC          ] id=-1 lon/lat=[68.02, -7.77] v=0.0m/s disp=0.0m size=[10.62, 0.42, 10.62] extra=
+交通灯数: 4
+  - road=1 pos=[-9.67, -20.22] L=RED(5.5s) S=GREEN(5.5s) R=RED(15.5s)
+  - road=4 pos=[9.67, 20.22] L=RED(15.5s) S=RED(15.5s) R=RED(15.5s)
+  - road=3 pos=[-20.23, 9.67] L=RED(15.5s) S=RED(15.5s) R=RED(15.5s)
+  - road=6 pos=[20.23, -9.67] L=RED(15.5s) S=RED(15.5s) R=RED(15.5s)
+摄像头: [{'id': '0', 'size': [640, 480], 'fov': 66.0}]

@@ -1,0 +1,20 @@
+=== 场景快照: 连续转弯 ===
+采集时间: 2026-12-11 23:33:02 | 采样帧数: 3 | 限时: 200.0s | 子关卡数: 14
+自车起点: pos=[253.17, -6.2, -0.041] ori=[0.0, -359.78, 0.0] yaw=-0.0° 尺寸=[4.81, 2.18, 1.91]
+终点信息: {'x': 753.0, 'y': -6.0, 'z': 0.0, 'dist_2d_m': 499.83, 'ego_lon_lat': [499.83, 0.2], 'dz_m': 0.04}
+起点车道: {'road_id': '10', 'lane_id': '20', 'dist_to_center_m': 0.022, 'lane_width_m': 4.27, 'lane_count_in_road': 2, 'left_lane_id': '21', 'right_lane_id': '-1', 'left_border': 'DASH_LINE', 'right_border': 'SIDE_LINE', 'traffic_sign': 'NO_SIGN', 'has_stop_line': False, 'successor_ids': ['12', '11', '9', '14']}
+道路汇总: {'road_count': 106, 'lanes_per_road': [1, 2, 3, 4, 5], 'lane_widths_m': [3.5, 3.59, 3.6, 3.65, 3.69, 3.73, 3.74, 3.75, 3.76, 3.77, 3.79, 3.8, 3.81, 3.87, 3.9, 3.95, 4.0, 4.01, 4.11, 4.12, 4.27, 4.5, 5.0, 5.1], 'border_types': ['DASH_LINE', 'MIDDLE_LINE', 'SIDE_LINE', 'SOLID_LINE'], 'stop_line_road_count': 16}
+全局路线: {'count': 7232, 'length_m': 7226.98, 'z_min': -0.1, 'z_max': 14.03, 'max_uphill_deg': 10.86, 'max_downhill_deg': -11.2, 'min_curve_radius_m': 1.75, 'start': {'x': 253.65, 'y': -6.03, 'z': 0.0}, 'end': {'x': 2464.05, 'y': -1005.66, 'z': 0.0}}
+实时轨迹: {'count': 20, 'length_m': 19.02, 'z_min': 0.0, 'z_max': 0.0, 'max_uphill_deg': 0.0, 'max_downhill_deg': 0.0, 'min_curve_radius_m': 11.94, 'start': {'x': 253.65, 'y': -6.03, 'z': 0.0}, 'end': {'x': 271.82, 'y': -11.01, 'z': 0.0}}
+障碍物数: 1 (按距离近->远):
+  - [PARKING_SLOT    ] id=-1 lon/lat=[2211.33, -997.8] v=0.0m/s disp=0.0m size=[5.5, 2.5, 1.0] extra=None
+交通灯数: 8
+  - road=97 pos=[2020.22, -9.67] L=RED(22.7s) S=GREEN(7.7s) R=RED(22.7s)
+  - road=100 pos=[1979.78, 9.67] L=RED(22.7s) S=GREEN(7.7s) R=RED(22.7s)
+  - road=99 pos=[1990.33, -20.23] L=RED(22.7s) S=RED(7.7s) R=RED(22.7s)
+  - road=102 pos=[2009.67, 20.23] L=RED(22.7s) S=RED(7.7s) R=RED(22.7s)
+  - road=1 pos=[2990.33, -520.22] L=RED(22.7s) S=RED(7.7s) R=RED(22.7s)
+  - road=4 pos=[3009.67, -479.78] L=RED(22.7s) S=RED(7.7s) R=RED(22.7s)
+  - road=3 pos=[2979.77, -490.33] L=RED(22.7s) S=GREEN(7.7s) R=RED(22.7s)
+  - road=6 pos=[3020.23, -509.67] L=RED(22.7s) S=GREEN(7.7s) R=RED(22.7s)
+摄像头: [{'id': '0', 'size': [640, 480], 'fov': 66.0}]

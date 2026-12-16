@@ -1,0 +1,356 @@
+=== 厂仓多车场景快照: 厂仓物流协同运输 ===
+scenario_id=v2 | problem_type=multi_vehicle_coordination | api_version=0.1.0 | seed=0
+采集时间=2026-12-16 16:31:30 | 连接模式=listen | 坐标系=metacar_world | 控制模式=multi_vehicle | 观测模型=local
+map_path=C:/Users/<USER>/AppData/LocalLow/SmartCar/SmartCar\FactoryWarehouse\v2\mapfile\mapd
+allowed_actions=['submit_key', 'scan', 'request_entry', 'release', 'deliver']
+轮询性能: loops=262 in 2.516s -> 104.1 Hz | RTT(ms) min/avg/max=0.0/9.3/16.0 | 总耗时=2.813s
+任务状态 t0: {'phase': 'Signals', 'instance_seed': 0, 'signals': '0/3', 'destinations': '0/2', 'roadblock_active': False, 'intersection_owner': '', 'shared_object_count': 5}
+
+[任务目标] (0 项):
+
+[任务车辆] (4 辆):
+  - el_mwriwq1kmzbh7 (运输车1 | role=Cargo) size=[4.66, 1.88, 2.2] vmax=27.78m/s
+    state=Idle->Idle pos=[-11.667, 100.0, -0.025] ori=[-0.0, -0.0, 90.0] yaw_lhs=-90.0° v=-0.0m/s disp=0.0m ctrl={'gear': 'PARKING', 'throttle': 0.0, 'brake': 0.0, 'steering': 0.0}
+    最近车道: road=20 lane=24 d=3.331m w=3.5m borders=DASH_LINE/SOLID_LINE
+  - el_mwrixzgn7zlze (信号车2 | role=Patrol) size=[4.7, 1.82, 1.0] vmax=50.0m/s
+    state=Idle->Idle pos=[-245.0, 100.0, 0.011] ori=[0.0, 0.0, 90.0] yaw_lhs=-90.0° v=-0.0m/s disp=0.0m ctrl={'gear': 'PARKING', 'throttle': 0.0, 'brake': 0.0, 'steering': 0.0}
+    最近车道: road=36 lane=40 d=3.331m w=3.5m borders=DASH_LINE/SOLID_LINE
+  - el_mwrj75wort5pw (运输车2 | role=Cargo) size=[4.66, 1.88, 2.2] vmax=27.78m/s
+    state=Idle->Idle pos=[-165.0, 100.0, -0.025] ori=[-0.0, -0.0, 90.0] yaw_lhs=-90.0° v=-0.0m/s disp=0.0m ctrl={'gear': 'PARKING', 'throttle': 0.0, 'brake': 0.0, 'steering': 0.0}
+    最近车道: road=30 lane=34 d=3.331m w=3.5m borders=MIDDLE_LINE/SOLID_LINE
+  - el_mwrltlpv0ka99 (信号车1 | role=Patrol) size=[4.7, 1.82, 1.0] vmax=50.0m/s
+    state=Idle->Idle pos=[68.333, 100.0, 0.011] ori=[0.0, 0.0, 90.0] yaw_lhs=-90.0° v=-0.0m/s disp=0.0m ctrl={'gear': 'PARKING', 'throttle': 0.0, 'brake': 0.0, 'steering': 0.0}
+    最近车道: road=172 lane=204 d=3.331m w=3.5m borders=DASH_LINE/SOLID_LINE
+
+[共享任务对象] (5 项):
+  - el_mwrlxwmabhnrr [signal] name=信号 A state=ready info=lv0(0) pos=None size=[0.0, 0.0, 0.0] obs=0/0 | unc={'shape': '', 'center': [0.0, 0.0, 0.0], 'min': [0.0, 0.0, 0.0], 'max': [0.0, 0.0, 0.0]}
+  - el_mwrm0avucgmn0 [signal] name=信号 B state=locked info=lv0(0) pos=None size=[0.0, 0.0, 0.0] obs=0/0 | unc={'shape': '', 'center': [0.0, 0.0, 0.0], 'min': [0.0, 0.0, 0.0], 'max': [0.0, 0.0, 0.0]}
+  - el_mwrm3e8fcewaq [signal] name=信号 C state=locked info=lv0(0) pos=None size=[0.0, 0.0, 0.0] obs=0/0 | unc={'shape': '', 'center': [0.0, 0.0, 0.0], 'min': [0.0, 0.0, 0.0], 'max': [0.0, 0.0, 0.0]}
+  - el_mwrizovo0r4o5 [intersection] name=互斥环岛 state=locked info=lv3(3) pos=[-83.333, -129.333, 0.0] size=[0.0, 0.0, 0.0] obs=0/0 | unc={'shape': '', 'center': [0.0, 0.0, 0.0], 'min': [0.0, 0.0, 0.0], 'max': [0.0, 0.0, 0.0]}
+  - el_mwrj5xwvo1lrw [checkpoint] name=必经点 state=available info=lv3(3) pos=[-83.333, -333.333, 0.0] size=[0.0, 0.0, 0.0] obs=0/0 | unc={'shape': '', 'center': [0.0, 0.0, 0.0], 'min': [0.0, 0.0, 0.0], 'max': [0.0, 0.0, 0.0]}
+
+[道路拓扑] roads=522 lanes=574 total_len=9690.89m bbox={'x': [-245.08, 71.83], 'y': [-353.98, 103.33], 'z': [0.0, 0.0]}
+  lane_widths=[3.5, 3.75] | borders=['DASH_LINE', 'MIDDLE_LINE', 'SIDE_LINE', 'SOLID_LINE'] | driving=['MOTOR_VEHICLE_ALLOWED'] | signs=['NO_SIGN', 'SPEED_LIMIT_SIGN']
+  stop_line_roads=['56', '62', '68', '74', '80', '84', '86', '88', '90', '106', '108', '110', '112', '114', '116', '118', '120', '122', '124', '126', '128', '130', '132', '134', '136', '146', '162', '168', '180', '188', '192', '194', '196', '198', '204', '236', '238', '240', '242', '244', '246', '248', '250', '252', '254', '256', '258', '260', '262', '264', '266', '268', '270', '272', '274', '276', '278', '280', '282', '284', '286', '288', '290', '292', '294', '296', '298', '342', '347', '348', '353', '354', '359', '360', '365', '408', '413', '414', '419', '426', '431', '432', '437', '438', '443', '444', '449', '474', '479', '480', '485', '486', '491', '492', '497', '498', '503', '504', '509'] | junctions=224 | dead_ends=18
+  - road=0 lanes=1 w=[3.5] len=67.66m [68.33, -46.67, 0.0]->[68.33, -114.33, 0.0] preds=['165', '387'] succs=['186', '402'] sign=NO_SIGN stop=False
+  - road=1 lanes=1 w=[3.5] len=67.66m [71.83, -114.33, 0.0]->[71.83, -46.67, 0.0] preds=['187'] succs=['164'] sign=NO_SIGN stop=False
+  - road=2 lanes=1 w=[3.5] len=74.0m [68.25, -144.33, 0.0]->[68.25, -218.33, 0.0] preds=['191', '405'] succs=['202', '420'] sign=NO_SIGN stop=False
+  - road=3 lanes=1 w=[3.5] len=74.0m [71.75, -218.33, 0.0]->[71.75, -144.33, 0.0] preds=['203'] succs=['190'] sign=NO_SIGN stop=False
+  - road=4 lanes=1 w=[3.5] len=70.0m [68.25, -248.33, 0.0]->[68.25, -318.33, 0.0] preds=['207', '423'] succs=['178', '396'] sign=SPEED_LIMIT_SIGN stop=False
+  - road=5 lanes=1 w=[3.5] len=70.0m [71.75, -318.33, 0.0]->[71.75, -248.33, 0.0] preds=['179'] succs=['206'] sign=SPEED_LIMIT_SIGN stop=False
+  - road=6 lanes=2 w=[3.5] len=6.8m [-13.5, -144.33, 0.0]->[-13.5, -151.13, 0.0] preds=['123', '360'] succs=['7'] sign=NO_SIGN stop=False
+  - road=7 lanes=1 w=[3.5] len=15.87m [-11.75, -151.13, 0.0]->[-11.75, -167.0, 0.0] preds=['6'] succs=['26'] sign=NO_SIGN stop=False
+  - road=8 lanes=1 w=[3.5] len=15.87m [-8.25, -167.0, 0.0]->[-8.25, -151.13, 0.0] preds=['27'] succs=['9'] sign=NO_SIGN stop=False
+  - road=9 lanes=2 w=[3.5] len=6.8m [-6.5, -151.13, 0.0]->[-6.5, -144.33, 0.0] preds=['8'] succs=['122', '354'] sign=NO_SIGN stop=False
+  - road=10 lanes=2 w=[3.5] len=6.75m [-6.5, -114.33, 0.0]->[-6.5, -107.58, 0.0] preds=['129', '359'] succs=['11'] sign=NO_SIGN stop=False
+  - road=11 lanes=1 w=[3.5] len=15.75m [-8.25, -107.58, 0.0]->[-8.25, -91.83, 0.0] preds=['10'] succs=['25'] sign=NO_SIGN stop=False
+  - road=12 lanes=1 w=[3.5] len=15.75m [-11.75, -91.83, 0.0]->[-11.75, -107.58, 0.0] preds=['24'] succs=['13'] sign=NO_SIGN stop=False
+  - road=13 lanes=2 w=[3.5] len=6.75m [-13.5, -107.58, 0.0]->[-13.5, -114.33, 0.0] preds=['12'] succs=['128', '365'] sign=NO_SIGN stop=False
+  - road=14 lanes=1 w=[3.5] len=70.0m [-11.75, -248.33, 0.0]->[-11.75, -318.33, 0.0] preds=['193', '414'] succs=['136', '377'] sign=SPEED_LIMIT_SIGN stop=False
+  - road=15 lanes=1 w=[3.5] len=70.0m [-8.25, -318.33, 0.0]->[-8.25, -248.33, 0.0] preds=['137', '371'] succs=['192', '408'] sign=SPEED_LIMIT_SIGN stop=False
+  - road=16 lanes=1 w=[3.5] len=51.33m [-165.08, -167.0, 0.0]->[-165.08, -218.33, 0.0] preds=['51'] succs=['290', '509'] sign=NO_SIGN stop=False
+  - road=17 lanes=1 w=[3.5] len=51.33m [-161.58, -218.33, 0.0]->[-161.58, -167.0, 0.0] preds=['291', '503'] succs=['52'] sign=NO_SIGN stop=False
+  - road=18 lanes=1 w=[3.5] len=70.0m [-165.08, -248.33, 0.0]->[-165.08, -318.33, 0.0] preds=['285', '504'] succs=['298', '521'] sign=NO_SIGN stop=False
+  - road=19 lanes=1 w=[3.5] len=70.0m [-161.58, -318.33, 0.0]->[-161.58, -248.33, 0.0] preds=['299', '515'] succs=['284', '498'] sign=NO_SIGN stop=False
+  - road=20 lanes=1 w=[3.5] len=20.0m [-11.75, 103.33, 0.0]->[-11.75, 83.33, 0.0] preds=[] succs=['112', '341'] sign=NO_SIGN stop=False
+  - road=21 lanes=1 w=[3.5] len=20.0m [-8.25, 83.33, 0.0]->[-8.25, 103.33, 0.0] preds=['113', '335'] succs=[] sign=NO_SIGN stop=False
+  - road=22 lanes=1 w=[3.5] len=70.0m [-11.75, 53.33, 0.0]->[-11.75, -16.67, 0.0] preds=['107', '336'] succs=['120', '353'] sign=NO_SIGN stop=False
+  - road=23 lanes=1 w=[3.5] len=70.0m [-8.25, -16.67, 0.0]->[-8.25, 53.33, 0.0] preds=['121', '347'] succs=['106', '330'] sign=NO_SIGN stop=False
+  - road=24 lanes=1 w=[3.5] len=45.16m [-11.75, -46.67, 0.0]->[-11.75, -91.83, 0.0] preds=['115', '348'] succs=['12'] sign=SPEED_LIMIT_SIGN stop=False
+  - road=25 lanes=1 w=[3.5] len=45.16m [-8.25, -91.83, 0.0]->[-8.25, -46.67, 0.0] preds=['11'] succs=['114', '342'] sign=SPEED_LIMIT_SIGN stop=False
+  - road=26 lanes=1 w=[3.5] len=51.33m [-11.75, -167.0, 0.0]->[-11.75, -218.33, 0.0] preds=['7'] succs=['198', '419'] sign=NO_SIGN stop=False
+  - road=27 lanes=1 w=[3.5] len=51.33m [-8.25, -218.33, 0.0]->[-8.25, -167.0, 0.0] preds=['199', '413'] succs=['8'] sign=NO_SIGN stop=False
+  - road=28 lanes=1 w=[3.5] len=20.0m [-85.08, 103.33, 0.0]->[-85.08, 83.33, 0.0] preds=[] succs=['242', '437'] sign=NO_SIGN stop=False
+  - road=29 lanes=1 w=[3.5] len=20.0m [-81.58, 83.33, 0.0]->[-81.58, 103.33, 0.0] preds=['243', '431'] succs=[] sign=NO_SIGN stop=False
+  - road=30 lanes=1 w=[3.5] len=20.0m [-165.08, 103.33, 0.0]->[-165.08, 83.33, 0.0] preds=[] succs=['266', '473'] sign=NO_SIGN stop=False
+  - road=31 lanes=1 w=[3.5] len=20.0m [-161.58, 83.33, 0.0]->[-161.58, 103.33, 0.0] preds=['267', '467'] succs=[] sign=NO_SIGN stop=False
+  - road=32 lanes=1 w=[3.5] len=70.0m [-165.08, 53.33, 0.0]->[-165.08, -16.67, 0.0] preds=['261', '468'] succs=['274', '485'] sign=NO_SIGN stop=False
+  - road=33 lanes=1 w=[3.5] len=70.0m [-161.58, -16.67, 0.0]->[-161.58, 53.33, 0.0] preds=['275', '479'] succs=['260', '462'] sign=NO_SIGN stop=False
+  - road=34 lanes=1 w=[3.5] len=45.16m [-165.08, -46.67, 0.0]->[-165.08, -91.83, 0.0] preds=['269', '480'] succs=['48'] sign=SPEED_LIMIT_SIGN stop=False
+  - road=35 lanes=1 w=[3.5] len=45.16m [-161.58, -91.83, 0.0]->[-161.58, -46.67, 0.0] preds=['47'] succs=['268', '474'] sign=SPEED_LIMIT_SIGN stop=False
+  - road=36 lanes=1 w=[3.5] len=20.0m [-245.08, 103.33, 0.0]->[-245.08, 83.33, 0.0] preds=[] succs=['64'] sign=NO_SIGN stop=False
+  - road=37 lanes=1 w=[3.5] len=20.0m [-241.58, 83.33, 0.0]->[-241.58, 103.33, 0.0] preds=['65', '309'] succs=[] sign=NO_SIGN stop=False
+  - road=38 lanes=1 w=[3.5] len=70.0m [-245.08, 53.33, 0.0]->[-245.08, -16.67, 0.0] preds=['61'] succs=['70'] sign=NO_SIGN stop=False
+  - road=39 lanes=1 w=[3.5] len=70.0m [-241.58, -16.67, 0.0]->[-241.58, 53.33, 0.0] preds=['71', '315'] succs=['60', '306'] sign=NO_SIGN stop=False
+  - road=40 lanes=1 w=[3.5] len=67.66m [-245.08, -46.67, 0.0]->[-245.08, -114.33, 0.0] preds=['67'] succs=['58'] sign=SPEED_LIMIT_SIGN stop=False
+  - road=41 lanes=1 w=[3.5] len=67.66m [-241.58, -114.33, 0.0]->[-241.58, -46.67, 0.0] preds=['59', '303'] succs=['66', '312'] sign=SPEED_LIMIT_SIGN stop=False
+  - road=42 lanes=1 w=[3.5] len=74.0m [-245.08, -144.33, 0.0]->[-245.08, -218.33, 0.0] preds=['55'] succs=['76'] sign=NO_SIGN stop=False
+  - road=43 lanes=1 w=[3.5] len=74.0m [-241.58, -218.33, 0.0]->[-241.58, -144.33, 0.0] preds=['77', '321'] succs=['54', '300'] sign=NO_SIGN stop=False
+  - road=44 lanes=1 w=[3.5] len=70.0m [-245.08, -248.33, 0.0]->[-245.08, -318.33, 0.0] preds=['73'] succs=['82'] sign=NO_SIGN stop=False
+  - road=45 lanes=1 w=[3.5] len=70.0m [-241.58, -318.33, 0.0]->[-241.58, -248.33, 0.0] preds=['83', '327'] succs=['72', '318'] sign=NO_SIGN stop=False
+  - road=46 lanes=2 w=[3.5] len=6.75m [-159.83, -114.33, 0.0]->[-159.83, -107.58, 0.0] preds=['283', '491'] succs=['47'] sign=NO_SIGN stop=False
+  - road=47 lanes=1 w=[3.5] len=15.75m [-161.58, -107.58, 0.0]->[-161.58, -91.83, 0.0] preds=['46'] succs=['35'] sign=NO_SIGN stop=False
+  - road=48 lanes=1 w=[3.5] len=15.75m [-165.08, -91.83, 0.0]->[-165.08, -107.58, 0.0] preds=['34'] succs=['49'] sign=NO_SIGN stop=False
+  - road=49 lanes=2 w=[3.5] len=6.75m [-166.83, -107.58, 0.0]->[-166.83, -114.33, 0.0] preds=['48'] succs=['282', '497'] sign=NO_SIGN stop=False
+  - road=50 lanes=2 w=[3.5] len=6.8m [-166.83, -144.33, 0.0]->[-166.83, -151.13, 0.0] preds=['277', '492'] succs=['51'] sign=NO_SIGN stop=False
+  - road=51 lanes=1 w=[3.5] len=15.87m [-165.08, -151.13, 0.0]->[-165.08, -167.0, 0.0] preds=['50'] succs=['16'] sign=NO_SIGN stop=False
+  - road=52 lanes=1 w=[3.5] len=15.87m [-161.58, -167.0, 0.0]->[-161.58, -151.13, 0.0] preds=['17'] succs=['53'] sign=NO_SIGN stop=False
+  - road=53 lanes=2 w=[3.5] len=6.8m [-159.83, -151.13, 0.0]->[-159.83, -144.33, 0.0] preds=['52'] succs=['276', '486'] sign=NO_SIGN stop=False
+  - road=54 lanes=1 w=[3.5] len=8.0m [-241.58, -144.33, 0.0]->[-241.58, -136.33, 0.0] preds=['43'] succs=['301'] sign=NO_SIGN stop=False
+  - road=55 lanes=1 w=[3.5] len=8.0m [-245.08, -136.33, 0.0]->[-245.08, -144.33, 0.0] preds=['302', '304'] succs=['42'] sign=NO_SIGN stop=False
+  - road=56 lanes=2 w=[3.5] len=11.5m [-228.33, -125.83, 0.0]->[-239.83, -125.83, 0.0] preds=['223'] succs=['302'] sign=NO_SIGN stop=True
+  - road=57 lanes=2 w=[3.5] len=11.5m [-239.83, -132.83, 0.0]->[-228.33, -132.83, 0.0] preds=['305'] succs=['222'] sign=NO_SIGN stop=False
+  - road=58 lanes=1 w=[3.5] len=8.0m [-245.08, -114.33, 0.0]->[-245.08, -122.33, 0.0] preds=['40'] succs=['304', '305'] sign=NO_SIGN stop=False
+  - road=59 lanes=1 w=[3.5] len=8.0m [-241.58, -122.33, 0.0]->[-241.58, -114.33, 0.0] preds=['301'] succs=['41'] sign=NO_SIGN stop=False
+  - road=60 lanes=1 w=[3.5] len=11.5m [-241.58, 53.33, 0.0]->[-241.58, 64.83, 0.0] preds=['39'] succs=['307'] sign=NO_SIGN stop=False
+  - road=61 lanes=1 w=[3.5] len=11.5m [-245.08, 64.83, 0.0]->[-245.08, 53.33, 0.0] preds=['308', '310'] succs=['38'] sign=NO_SIGN stop=False
+  - road=62 lanes=1 w=[3.5] len=11.5m [-228.33, 70.08, 0.0]->[-239.83, 70.08, 0.0] preds=['215'] succs=['308'] sign=NO_SIGN stop=True
+  - road=63 lanes=1 w=[3.5] len=11.5m [-239.83, 66.58, 0.0]->[-228.33, 66.58, 0.0] preds=['311'] succs=['214'] sign=NO_SIGN stop=False
+  - road=64 lanes=1 w=[3.5] len=11.5m [-245.08, 83.33, 0.0]->[-245.08, 71.83, 0.0] preds=['36'] succs=['310', '311'] sign=NO_SIGN stop=False
+  - road=65 lanes=1 w=[3.5] len=11.5m [-241.58, 71.83, 0.0]->[-241.58, 83.33, 0.0] preds=['307'] succs=['37'] sign=NO_SIGN stop=False
+  - road=66 lanes=1 w=[3.5] len=11.5m [-241.58, -46.67, 0.0]->[-241.58, -35.17, 0.0] preds=['41'] succs=['313'] sign=NO_SIGN stop=False
+  - road=67 lanes=1 w=[3.5] len=11.5m [-245.08, -35.17, 0.0]->[-245.08, -46.67, 0.0] preds=['314', '316'] succs=['40'] sign=NO_SIGN stop=False
+  - road=68 lanes=1 w=[3.5] len=11.5m [-228.33, -29.92, 0.0]->[-239.83, -29.92, 0.0] preds=['221'] succs=['314'] sign=NO_SIGN stop=True
+  - road=69 lanes=1 w=[3.5] len=11.5m [-239.83, -33.42, 0.0]->[-228.33, -33.42, 0.0] preds=['317'] succs=['220'] sign=NO_SIGN stop=False
+  - road=70 lanes=1 w=[3.5] len=11.5m [-245.08, -16.67, 0.0]->[-245.08, -28.17, 0.0] preds=['38'] succs=['316', '317'] sign=NO_SIGN stop=False
+  - road=71 lanes=1 w=[3.5] len=11.5m [-241.58, -28.17, 0.0]->[-241.58, -16.67, 0.0] preds=['313'] succs=['39'] sign=NO_SIGN stop=False
+  - road=72 lanes=1 w=[3.5] len=11.5m [-241.58, -248.33, 0.0]->[-241.58, -236.83, 0.0] preds=['45'] succs=['319'] sign=NO_SIGN stop=False
+  - road=73 lanes=1 w=[3.5] len=11.5m [-245.08, -236.83, 0.0]->[-245.08, -248.33, 0.0] preds=['320', '322'] succs=['44'] sign=NO_SIGN stop=False
+  - road=74 lanes=1 w=[3.5] len=11.5m [-228.33, -231.58, 0.0]->[-239.83, -231.58, 0.0] preds=['229'] succs=['320'] sign=NO_SIGN stop=True
+  - road=75 lanes=1 w=[3.5] len=11.5m [-239.83, -235.08, 0.0]->[-228.33, -235.08, 0.0] preds=['323'] succs=['228'] sign=NO_SIGN stop=False
+  - road=76 lanes=1 w=[3.5] len=11.5m [-245.08, -218.33, 0.0]->[-245.08, -229.83, 0.0] preds=['42'] succs=['322', '323'] sign=NO_SIGN stop=False
+  - road=77 lanes=1 w=[3.5] len=11.5m [-241.58, -229.83, 0.0]->[-241.58, -218.33, 0.0] preds=['319'] succs=['43'] sign=NO_SIGN stop=False
+  - road=78 lanes=1 w=[3.5] len=11.5m [-241.58, -348.33, 0.0]->[-241.58, -336.83, 0.0] preds=['143'] succs=['325'] sign=NO_SIGN stop=False
+  - road=79 lanes=1 w=[3.5] len=11.5m [-245.08, -336.83, 0.0]->[-245.08, -348.33, 0.0] preds=['326', '328'] succs=['142'] sign=NO_SIGN stop=False
+  ... (共 522 条道路，完整几何见 JSON)
+
+[固定可碰撞布景 static_objects] (共 30 个):
+  * category=cone: count=28 L=[2.33, 2.33] W=[2.0, 2.0] bbox_xy=[[-245.0, 71.67], [-313.33, 51.67]] names=['A 泊位入口收窄：北侧占道，净宽 4.08m；入口偏置，需斜向对位后回正入库', 'B 泊位入口收窄：北侧占道，净宽 4.08m；与 A 泊位同向偏置', '中横路十字路口东进口窄口：南半幅占道，净宽 3.33m；东西两口错位，两车进出口方向不同，必须各自重新对线', '中横路十字路口西进口窄口：北半幅占道，净宽 3.33m；运输车须减速对准南半幅进入', '封闭区东端锥桶，提示改道', '封闭区西端锥桶，提示改道']
+  * category=fence: count=1 L=[2.67, 2.67] W=[8.0, 8.0] bbox_xy=[[-83.33, -83.33], [-291.67, -291.67]] names=['施工围挡：y=1000 东段 x=2980–3820 封闭，中心线两侧各 7 米。运输车进入封闭区即归零；扫码点位于东口外，围挡保留在原位。']
+  * category=guardrail: count=1 L=[1.83, 1.83] W=[8.0, 8.0] bbox_xy=[[-191.67, -191.67], [-126.67, -126.67]] names=['中轴南段（2140~2740）14m 四车道收窄至 5.7m：护栏占西侧 8m，车辆须在东侧通过']
+  - el_mwrm830zcqhfq [cone]  pos=[68.333, 51.667, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrm8o8dmjasd [cone]  pos=[71.667, -71.667, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_gate_w [cone] 中横路十字路口西进口窄口：北半幅占道，净宽 3.33m；运输车须减速对准南半幅进入 pos=[-161.583, -110.833, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_gate_e [cone] 中横路十字路口东进口窄口：南半幅占道，净宽 3.33m；东西两口错位，两车进出口方向不同，必须各自重新对线 pos=[-165.083, -147.833, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_h0_gate [cone] 顶行东段窄口：北半幅占道，净宽 3.17m；运输车 B 东行必经，需贴南侧精确通过 pos=[-11.667, -147.833, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_h3_gate [cone] 底行东段窄口：北半幅占道，净宽 3.33m；通往 B 泊位必经 pos=[-241.583, -183.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_berthA_gate [cone] A 泊位入口收窄：北侧占道，净宽 4.08m；入口偏置，需斜向对位后回正入库 pos=[-160.833, -313.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_berthB_gate [cone] B 泊位入口收窄：北侧占道，净宽 4.08m；与 A 泊位同向偏置 pos=[-245.0, -251.667, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_close_fence [fence] 施工围挡：y=1000 东段 x=2980–3820 封闭，中心线两侧各 7 米。运输车进入封闭区即归零；扫码点位于东口外，围挡保留在原位。 pos=[-83.333, -291.667, 0.9] ori=[0.0, 0.0, 90.0] size=[2.67, 8.0, 1.8]
+  - ob_close_c1 [cone] 封闭区西端锥桶，提示改道 pos=[-82.0, -275.0, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_close_c2 [cone] 封闭区西端锥桶，提示改道 pos=[-84.667, -275.0, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_close_c3 [cone] 封闭区东端锥桶，提示改道 pos=[-82.0, -308.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_close_c4 [cone] 封闭区东端锥桶，提示改道 pos=[-84.667, -308.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_rb_out [cone] 环岛东出口窄口：南半幅占道，净宽 3.17m；出环后立即收窄，考验出环轨迹 pos=[-84.917, -183.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_h0_mid [cone] 顶行西段窄口：北半幅占道，净宽 3.17m；巡检车前往 A 号信号途经 pos=[-8.417, -68.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_h3_mid [cone] 底行中段窄口：北半幅占道，净宽 3.33m；B 泊位方向第二处收窄 pos=[-245.0, -201.667, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - ob_axis_narrow [guardrail] 中轴南段（2140~2740）14m 四车道收窄至 5.7m：护栏占西侧 8m，车辆须在东侧通过 pos=[-191.667, -126.667, 0.4] ori=[0.0, 0.0, 0.0] size=[1.83, 8.0, 0.8]
+  - el_mwrs41y1achs5 [cone] B 泊位入口收窄：北侧占道，净宽 4.08m；与 A 泊位同向偏置 pos=[68.333, -251.667, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrt0ysqophfb [cone]  pos=[-245.0, 51.667, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrt24f8gr1v3 [cone]  pos=[-241.667, -71.667, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrt2vtwppv9w [cone] 底行东段窄口：北半幅占道，净宽 3.33m；通往 B 泊位必经 pos=[71.667, -185.0, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrt37tp8elo6 [cone] 底行中段窄口：北半幅占道，净宽 3.33m；B 泊位方向第二处收窄 pos=[68.333, -201.667, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrt419icydy5 [cone] 顶行西段窄口：北半幅占道，净宽 3.17m；巡检车前往 A 号信号途经 pos=[-161.667, -68.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrt64f7jsv91 [cone] 底行东段窄口：北半幅占道，净宽 3.33m；通往 B 泊位必经 pos=[-81.667, 43.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrt6dz69l7hu [cone] 底行中段窄口：北半幅占道，净宽 3.33m；B 泊位方向第二处收窄 pos=[-85.0, 28.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrt6i1ml7brs [cone] 底行东段窄口：北半幅占道，净宽 3.33m；通往 B 泊位必经 pos=[-81.667, 13.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrt6ocybplzq [cone] 底行中段窄口：北半幅占道，净宽 3.33m；B 泊位方向第二处收窄 pos=[-85.0, -3.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrtaj3shm5y6 [cone] 中横路十字路口西进口窄口：北半幅占道，净宽 3.33m；运输车须减速对准南半幅进入 pos=[-8.333, -110.833, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrtb21d85r5w [cone]  pos=[71.667, 33.333, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+  - el_mwrtb9aprp9n0 [cone]  pos=[-241.667, 35.0, 0.4] ori=[0.0, 0.0, 0.0] size=[2.33, 2.0, 0.8]
+
+[各车初始局部观测 get_observation]:
+  - el_mwriwq1kmzbh7 (role=Cargo phase=Signals pos=[-11.667, 100.0, -0.024]): visible_objects=0 native_obstacles=0 sdk_obstacles=0
+  - el_mwrixzgn7zlze (role=Patrol phase=Signals pos=[-245.0, 100.0, 0.011]): visible_objects=0 native_obstacles=0 sdk_obstacles=0
+  - el_mwrj75wort5pw (role=Cargo phase=Signals pos=[-165.0, 100.0, -0.024]): visible_objects=0 native_obstacles=0 sdk_obstacles=0
+  - el_mwrltlpv0ka99 (role=Patrol phase=Signals pos=[68.333, 100.0, 0.011]): visible_objects=0 native_obstacles=0 sdk_obstacles=0
+
+[任务事件 get_events] (0 条):
+
+[原始响应附加字段（超出 SDK 0.1.2 模型）] (196 项):
+  - events.resp.brake = 0.0
+  - events.resp.current_task_id = ''
+  - events.resp.gear = 0
+  - events.resp.granted = False
+  - events.resp.instance_seed = 0
+  - events.resp.map_path = ''
+  - events.resp.object_id = ''
+  - events.resp.object_state = ''
+  - events.resp.observation = {"vehicle_id": "", "role": "", "phase": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "visible_objects": [], "obsta...
+  - events.resp.phase = ''
+  - events.resp.planning_problem = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - events.resp.position = {"x": 0.0, "y": 0.0, "z": 0.0}
+  - events.resp.rotation_y = 0.0
+  - events.resp.run_report = {"report_version": "", "scenario_id": "", "instance_seed": 0, "status": "", "elapsed_seconds": 0.0, "score": {"total_...
+  - events.resp.scene_static_data = {"coordinate_system": "", "vehicles": [], "static_objects": [], "junction_arms": [], "traffic_signal_approaches": []}
+  - events.resp.score = {"total_score": 0, "starting_score": 0, "signal_bonus": 0, "delivery_bonus": 0, "incident_bonus": 0, "penalties": 0, ...
+  - events.resp.screenshot_path = ''
+  - events.resp.state = ''
+  - events.resp.steering = 0.0
+  - events.resp.target_id = ''
+  - events.resp.task = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - events.resp.task_state = {"phase": "", "instance_seed": 0, "shared_task_objects": [], "verified_signal_count": 0, "total_signal_count": 0, "un...
+  - events.resp.throttle = 0.0
+  - events.resp.vehicle_control = {"throttle": 0.0, "brake": 0.0, "steering": 0.0, "gear": 0, "front_light": false, "left_blinker": false, "right_blink...
+  - events.resp.vehicle_id = ''
+  - events.resp.vehicle_ids = []
+  - events.resp.vehicle_state = {"vehicle_id": "", "state": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "orientation": {"x": 0.0, "y": 0.0, "z": ...
+  - events.resp.vehicle_states = []
+  - observation.resp.brake = 0.0
+  - observation.resp.current_task_id = ''
+  - observation.resp.events = []
+  - observation.resp.gear = 0
+  - observation.resp.granted = False
+  - observation.resp.instance_seed = 0
+  - observation.resp.map_path = ''
+  - observation.resp.object_id = ''
+  - observation.resp.object_state = ''
+  - observation.resp.phase = ''
+  - observation.resp.planning_problem = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - observation.resp.position = {"x": 0.0, "y": 0.0, "z": 0.0}
+  - observation.resp.rotation_y = 0.0
+  - observation.resp.run_report = {"report_version": "", "scenario_id": "", "instance_seed": 0, "status": "", "elapsed_seconds": 0.0, "score": {"total_...
+  - observation.resp.scene_static_data = {"coordinate_system": "", "vehicles": [], "static_objects": [], "junction_arms": [], "traffic_signal_approaches": []}
+  - observation.resp.score = {"total_score": 0, "starting_score": 0, "signal_bonus": 0, "delivery_bonus": 0, "incident_bonus": 0, "penalties": 0, ...
+  - observation.resp.screenshot_path = ''
+  - observation.resp.state = ''
+  - observation.resp.steering = 0.0
+  - observation.resp.target_id = ''
+  - observation.resp.task = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - observation.resp.task_state = {"phase": "", "instance_seed": 0, "shared_task_objects": [], "verified_signal_count": 0, "total_signal_count": 0, "un...
+  - observation.resp.throttle = 0.0
+  - observation.resp.vehicle_control = {"throttle": 0.0, "brake": 0.0, "steering": 0.0, "gear": 0, "front_light": false, "left_blinker": false, "right_blink...
+  - observation.resp.vehicle_id = 'el_mwriwq1kmzbh7'
+  - observation.resp.vehicle_ids = []
+  - observation.resp.vehicle_state = {"vehicle_id": "", "state": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "orientation": {"x": 0.0, "y": 0.0, "z": ...
+  - observation.resp.vehicle_states = []
+  - scene_static.resp.brake = 0.0
+  - scene_static.resp.current_task_id = ''
+  - scene_static.resp.events = []
+  - scene_static.resp.gear = 0
+  - scene_static.resp.granted = False
+  - scene_static.resp.instance_seed = 0
+  - scene_static.resp.object_id = ''
+  - scene_static.resp.object_state = ''
+  - scene_static.resp.observation = {"vehicle_id": "", "role": "", "phase": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "visible_objects": [], "obsta...
+  - scene_static.resp.phase = ''
+  - scene_static.resp.planning_problem = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - scene_static.resp.position = {"x": 0.0, "y": 0.0, "z": 0.0}
+  - scene_static.resp.rotation_y = 0.0
+  - scene_static.resp.run_report = {"report_version": "", "scenario_id": "", "instance_seed": 0, "status": "", "elapsed_seconds": 0.0, "score": {"total_...
+  - scene_static.resp.score = {"total_score": 0, "starting_score": 0, "signal_bonus": 0, "delivery_bonus": 0, "incident_bonus": 0, "penalties": 0, ...
+  - scene_static.resp.screenshot_path = ''
+  - scene_static.resp.state = ''
+  - scene_static.resp.steering = 0.0
+  - scene_static.resp.target_id = ''
+  - scene_static.resp.task = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - scene_static.resp.task_state = {"phase": "", "instance_seed": 0, "shared_task_objects": [], "verified_signal_count": 0, "total_signal_count": 0, "un...
+  - scene_static.resp.throttle = 0.0
+  - scene_static.resp.vehicle_control = {"throttle": 0.0, "brake": 0.0, "steering": 0.0, "gear": 0, "front_light": false, "left_blinker": false, "right_blink...
+  - scene_static.resp.vehicle_id = ''
+  - scene_static.resp.vehicle_ids = []
+  - scene_static.resp.vehicle_state = {"vehicle_id": "", "state": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "orientation": {"x": 0.0, "y": 0.0, "z": ...
+  - scene_static.resp.vehicle_states = []
+  - scene_static.vehicles[].max_speed_kmh = 100.0
+  - task.resp.brake = 0.0
+  - task.resp.current_task_id = ''
+  - task.resp.events = []
+  - task.resp.gear = 0
+  - task.resp.granted = False
+  - task.resp.instance_seed = 0
+  - task.resp.map_path = ''
+  - task.resp.object_id = ''
+  - task.resp.object_state = ''
+  - task.resp.observation = {"vehicle_id": "", "role": "", "phase": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "visible_objects": [], "obsta...
+  - task.resp.phase = ''
+  - task.resp.planning_problem = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - task.resp.position = {"x": 0.0, "y": 0.0, "z": 0.0}
+  - task.resp.rotation_y = 0.0
+  - task.resp.run_report = {"report_version": "", "scenario_id": "", "instance_seed": 0, "status": "", "elapsed_seconds": 0.0, "score": {"total_...
+  - task.resp.scene_static_data = {"coordinate_system": "", "vehicles": [], "static_objects": [], "junction_arms": [], "traffic_signal_approaches": []}
+  - task.resp.score = {"total_score": 0, "starting_score": 0, "signal_bonus": 0, "delivery_bonus": 0, "incident_bonus": 0, "penalties": 0, ...
+  - task.resp.screenshot_path = ''
+  - task.resp.state = ''
+  - task.resp.steering = 0.0
+  - task.resp.target_id = ''
+  - task.resp.task_state = {"phase": "", "instance_seed": 0, "shared_task_objects": [], "verified_signal_count": 0, "total_signal_count": 0, "un...
+  - task.resp.throttle = 0.0
+  - task.resp.vehicle_control = {"throttle": 0.0, "brake": 0.0, "steering": 0.0, "gear": 0, "front_light": false, "left_blinker": false, "right_blink...
+  - task.resp.vehicle_id = ''
+  - task.resp.vehicle_ids = []
+  - task.resp.vehicle_state = {"vehicle_id": "", "state": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "orientation": {"x": 0.0, "y": 0.0, "z": ...
+  - task.resp.vehicle_states = []
+  - task_state_t0.resp.brake = 0.0
+  - task_state_t0.resp.current_task_id = ''
+  - task_state_t0.resp.events = []
+  - task_state_t0.resp.gear = 0
+  - task_state_t0.resp.granted = False
+  - task_state_t0.resp.instance_seed = 0
+  - task_state_t0.resp.map_path = ''
+  - task_state_t0.resp.object_id = ''
+  - task_state_t0.resp.object_state = ''
+  - task_state_t0.resp.observation = {"vehicle_id": "", "role": "", "phase": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "visible_objects": [], "obsta...
+  - task_state_t0.resp.phase = ''
+  - task_state_t0.resp.planning_problem = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - task_state_t0.resp.position = {"x": 0.0, "y": 0.0, "z": 0.0}
+  - task_state_t0.resp.rotation_y = 0.0
+  - task_state_t0.resp.run_report = {"report_version": "", "scenario_id": "", "instance_seed": 0, "status": "", "elapsed_seconds": 0.0, "score": {"total_...
+  - task_state_t0.resp.scene_static_data = {"coordinate_system": "", "vehicles": [], "static_objects": [], "junction_arms": [], "traffic_signal_approaches": []}
+  - task_state_t0.resp.score = {"total_score": 0, "starting_score": 0, "signal_bonus": 0, "delivery_bonus": 0, "incident_bonus": 0, "penalties": 0, ...
+  - task_state_t0.resp.screenshot_path = ''
+  - task_state_t0.resp.state = ''
+  - task_state_t0.resp.steering = 0.0
+  - task_state_t0.resp.target_id = ''
+  - task_state_t0.resp.task = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - task_state_t0.resp.throttle = 0.0
+  - task_state_t0.resp.vehicle_control = {"throttle": 0.0, "brake": 0.0, "steering": 0.0, "gear": 0, "front_light": false, "left_blinker": false, "right_blink...
+  - task_state_t0.resp.vehicle_id = ''
+  - task_state_t0.resp.vehicle_ids = []
+  - task_state_t0.resp.vehicle_state = {"vehicle_id": "", "state": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "orientation": {"x": 0.0, "y": 0.0, "z": ...
+  - task_state_t0.resp.vehicle_states = []
+  - task_state_t1.resp.brake = 0.0
+  - task_state_t1.resp.current_task_id = ''
+  - task_state_t1.resp.events = []
+  - task_state_t1.resp.gear = 0
+  - task_state_t1.resp.granted = False
+  - task_state_t1.resp.instance_seed = 0
+  - task_state_t1.resp.map_path = ''
+  - task_state_t1.resp.object_id = ''
+  - task_state_t1.resp.object_state = ''
+  - task_state_t1.resp.observation = {"vehicle_id": "", "role": "", "phase": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "visible_objects": [], "obsta...
+  - task_state_t1.resp.phase = ''
+  - task_state_t1.resp.planning_problem = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - task_state_t1.resp.position = {"x": 0.0, "y": 0.0, "z": 0.0}
+  - task_state_t1.resp.rotation_y = 0.0
+  - task_state_t1.resp.run_report = {"report_version": "", "scenario_id": "", "instance_seed": 0, "status": "", "elapsed_seconds": 0.0, "score": {"total_...
+  - task_state_t1.resp.scene_static_data = {"coordinate_system": "", "vehicles": [], "static_objects": [], "junction_arms": [], "traffic_signal_approaches": []}
+  - task_state_t1.resp.score = {"total_score": 0, "starting_score": 0, "signal_bonus": 0, "delivery_bonus": 0, "incident_bonus": 0, "penalties": 0, ...
+  - task_state_t1.resp.screenshot_path = ''
+  - task_state_t1.resp.state = ''
+  - task_state_t1.resp.steering = 0.0
+  - task_state_t1.resp.target_id = ''
+  - task_state_t1.resp.task = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - task_state_t1.resp.throttle = 0.0
+  - task_state_t1.resp.vehicle_control = {"throttle": 0.0, "brake": 0.0, "steering": 0.0, "gear": 0, "front_light": false, "left_blinker": false, "right_blink...
+  - task_state_t1.resp.vehicle_id = ''
+  - task_state_t1.resp.vehicle_ids = []
+  - task_state_t1.resp.vehicle_state = {"vehicle_id": "", "state": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "orientation": {"x": 0.0, "y": 0.0, "z": ...
+  - task_state_t1.resp.vehicle_states = []
+  - vehicle_states.resp.brake = 0.0
+  - vehicle_states.resp.current_task_id = ''
+  - vehicle_states.resp.events = []
+  - vehicle_states.resp.gear = 0
+  - vehicle_states.resp.granted = False
+  - vehicle_states.resp.instance_seed = 0
+  - vehicle_states.resp.map_path = ''
+  - vehicle_states.resp.object_id = ''
+  - vehicle_states.resp.object_state = ''
+  - vehicle_states.resp.observation = {"vehicle_id": "", "role": "", "phase": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "visible_objects": [], "obsta...
+  - vehicle_states.resp.phase = ''
+  - vehicle_states.resp.planning_problem = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - vehicle_states.resp.position = {"x": 0.0, "y": 0.0, "z": 0.0}
+  - vehicle_states.resp.rotation_y = 0.0
+  - vehicle_states.resp.run_report = {"report_version": "", "scenario_id": "", "instance_seed": 0, "status": "", "elapsed_seconds": 0.0, "score": {"total_...
+  - vehicle_states.resp.scene_static_data = {"coordinate_system": "", "vehicles": [], "static_objects": [], "junction_arms": [], "traffic_signal_approaches": []}
+  - vehicle_states.resp.score = {"total_score": 0, "starting_score": 0, "signal_bonus": 0, "delivery_bonus": 0, "incident_bonus": 0, "penalties": 0, ...
+  - vehicle_states.resp.screenshot_path = ''
+  - vehicle_states.resp.state = ''
+  - vehicle_states.resp.steering = 0.0
+  - vehicle_states.resp.target_id = ''
+  - vehicle_states.resp.task = {"scenario_id": "", "scenario_name": "", "api_version": "", "problem_type": "", "instance_seed": 0, "coordinate_syste...
+  - vehicle_states.resp.task_state = {"phase": "", "instance_seed": 0, "shared_task_objects": [], "verified_signal_count": 0, "total_signal_count": 0, "un...
+  - vehicle_states.resp.throttle = 0.0
+  - vehicle_states.resp.vehicle_control = {"throttle": 0.0, "brake": 0.0, "steering": 0.0, "gear": 0, "front_light": false, "left_blinker": false, "right_blink...
+  - vehicle_states.resp.vehicle_id = ''
+  - vehicle_states.resp.vehicle_ids = []
+  - vehicle_states.resp.vehicle_state = {"vehicle_id": "", "state": "", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "orientation": {"x": 0.0, "y": 0.0, "z": ...

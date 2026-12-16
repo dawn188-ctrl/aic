@@ -1,0 +1,635 @@
+{
+  "analysis": {
+    "captured_at": "2026-12-11 18:37:07",
+    "frames_sampled": 3,
+    "sub_scene_name": "文本导航与规范停车",
+    "sub_scenes_count": 1,
+    "sub_scene_names": [
+      "文本导航与规范停车"
+    ],
+    "time_limit_s": 100.0,
+    "end_point": null,
+    "ego": {
+      "pos": [
+        637.0,
+        -3.0,
+        -0.01
+      ],
+      "ori_xyz": [
+        0.0,
+        -359.98,
+        270.0
+      ],
+      "yaw_deg": -270.0,
+      "speed_mps": -0.006,
+      "gear": "DRIVE",
+      "size_lwh": [
+        4.81,
+        2.18,
+        1.91
+      ]
+    },
+    "ego_start_lane": null,
+    "route_summary": {
+      "count": 0,
+      "length_m": 0.0
+    },
+    "trajectory_summary": {
+      "count": 0,
+      "length_m": 0.0
+    },
+    "roads_summary": {
+      "road_count": 0,
+      "lanes_per_road": [],
+      "lane_widths_m": [],
+      "border_types": [],
+      "stop_line_road_count": 0
+    },
+    "obstacles": [
+      {
+        "id": -1,
+        "type": "PARKING_SLOT",
+        "pos": [
+          668.5,
+          24.93,
+          0.0
+        ],
+        "ego_lon_lat": [
+          27.93,
+          -31.5
+        ],
+        "speed_mps": 0.0,
+        "sample_disp_m": 0.0,
+        "size_lwh": [
+          5.5,
+          2.5,
+          1.0
+        ],
+        "ori_z": 90.0,
+        "extra_info": null
+      }
+    ],
+    "traffic_lights": [],
+    "cameras": [
+      {
+        "id": "0",
+        "size": [
+          640,
+          480
+        ],
+        "fov": 120.0
+      },
+      {
+        "id": "1",
+        "size": [
+          640,
+          480
+        ],
+        "fov": 120.0
+      },
+      {
+        "id": "2",
+        "size": [
+          640,
+          480
+        ],
+        "fov": 120.0
+      },
+      {
+        "id": "3",
+        "size": [
+          640,
+          480
+        ],
+        "fov": 120.0
+      }
+    ],
+    "vla": {
+      "buildings": [
+        {
+          "id": "18348",
+          "name": "锦汇华庭D栋",
+          "pos": [
+            606.2,
+            35.7
+          ]
+        },
+        {
+          "id": "19354",
+          "name": "锦汇华庭A栋",
+          "pos": [
+            554.2,
+            35.7
+          ]
+        },
+        {
+          "id": "17736",
+          "name": "锦汇华庭F栋",
+          "pos": [
+            668.8,
+            71.9
+          ]
+        },
+        {
+          "id": "19288",
+          "name": "锦汇华庭C栋",
+          "pos": [
+            605.6,
+            71.9
+          ]
+        },
+        {
+          "id": "19350",
+          "name": "锦汇华庭E栋",
+          "pos": [
+            668.7,
+            35.7
+          ]
+        },
+        {
+          "id": "19380",
+          "name": "锦汇华庭B栋",
+          "pos": [
+            553.4,
+            73.0
+          ]
+        },
+        {
+          "id": "19352",
+          "name": "锦汇华庭G栋",
+          "pos": [
+            720.2,
+            71.9
+          ]
+        },
+        {
+          "id": "19356",
+          "name": "锦汇华庭H栋",
+          "pos": [
+            720.7,
+            35.7
+          ]
+        }
+      ],
+      "regions": []
+    }
+  },
+  "static_data": {
+    "route": [],
+    "roads": [],
+    "sub_scenes": [
+      {
+        "name": "文本导航与规范停车",
+        "start_point": null,
+        "end_point": null
+      }
+    ],
+    "vla_extension": {
+      "buildings": [
+        {
+          "id": "18348",
+          "name": "锦汇华庭D栋",
+          "pos_x": 606.2,
+          "pos_y": 35.66,
+          "pos_z": 9.75,
+          "ori_x": 90.0,
+          "ori_y": 0.0,
+          "ori_z": 0.0,
+          "length": 49.4,
+          "width": 18.23,
+          "height": 21.0
+        },
+        {
+          "id": "19354",
+          "name": "锦汇华庭A栋",
+          "pos_x": 554.2,
+          "pos_y": 35.66,
+          "pos_z": 9.75,
+          "ori_x": 90.0,
+          "ori_y": 0.0,
+          "ori_z": 0.0,
+          "length": 49.4,
+          "width": 18.23,
+          "height": 21.0
+        },
+        {
+          "id": "17736",
+          "name": "锦汇华庭F栋",
+          "pos_x": 668.81,
+          "pos_y": 71.87,
+          "pos_z": 9.71,
+          "ori_x": 90.0,
+          "ori_y": 0.0,
+          "ori_z": 0.0,
+          "length": 49.4,
+          "width": 18.23,
+          "height": 21.0
+        },
+        {
+          "id": "19288",
+          "name": "锦汇华庭C栋",
+          "pos_x": 605.61,
+          "pos_y": 71.87,
+          "pos_z": 9.71,
+          "ori_x": 90.0,
+          "ori_y": 0.0,
+          "ori_z": 0.0,
+          "length": 49.4,
+          "width": 18.23,
+          "height": 21.0
+        },
+        {
+          "id": "19350",
+          "name": "锦汇华庭E栋",
+          "pos_x": 668.7,
+          "pos_y": 35.66,
+          "pos_z": 9.75,
+          "ori_x": 90.0,
+          "ori_y": 0.0,
+          "ori_z": 0.0,
+          "length": 49.4,
+          "width": 18.23,
+          "height": 21.0
+        },
+        {
+          "id": "19380",
+          "name": "锦汇华庭B栋",
+          "pos_x": 553.41,
+          "pos_y": 72.99,
+          "pos_z": 9.71,
+          "ori_x": 90.0,
+          "ori_y": 0.0,
+          "ori_z": 0.0,
+          "length": 49.4,
+          "width": 16.0,
+          "height": 21.0
+        },
+        {
+          "id": "19352",
+          "name": "锦汇华庭G栋",
+          "pos_x": 720.21,
+          "pos_y": 71.87,
+          "pos_z": 9.71,
+          "ori_x": 90.0,
+          "ori_y": 0.0,
+          "ori_z": 0.0,
+          "length": 49.4,
+          "width": 18.23,
+          "height": 21.0
+        },
+        {
+          "id": "19356",
+          "name": "锦汇华庭H栋",
+          "pos_x": 720.7,
+          "pos_y": 35.66,
+          "pos_z": 9.75,
+          "ori_x": 90.0,
+          "ori_y": 0.0,
+          "ori_z": 0.0,
+          "length": 49.4,
+          "width": 18.23,
+          "height": 21.0
+        }
+      ],
+      "regions": []
+    }
+  },
+  "first_frame": {
+    "trajectory": [],
+    "pose_gnss": {
+      "pos_x": 637.0,
+      "pos_y": -3.0,
+      "pos_z": -0.01,
+      "vel_x": -0.006,
+      "vel_y": 0.0,
+      "vel_z": -0.245,
+      "ori_x": 0.0,
+      "ori_y": -359.977,
+      "ori_z": 270.0
+    },
+    "main_vehicle": {
+      "id": 16976,
+      "speed": -0.006,
+      "gear": 1,
+      "throttle": 0.0,
+      "brake": 0.0,
+      "steering": 0.0,
+      "length": 4.814,
+      "width": 2.18,
+      "height": 1.908,
+      "left_blinker_on": false,
+      "right_blinker_on": false,
+      "hazard_lights_on": false,
+      "brake_lights_on": false,
+      "headlights_on": false
+    },
+    "sensor": {
+      "ego_rgb_cams": [
+        {
+          "id": "0",
+          "position": {
+            "x": 1.67,
+            "y": 0.0,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 0.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "1",
+          "position": {
+            "x": 0.0,
+            "y": -1.09,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 90.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "2",
+          "position": {
+            "x": 0.0,
+            "y": 1.09,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 270.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "3",
+          "position": {
+            "x": -2.17,
+            "y": 0.0,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 180.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        }
+      ],
+      "v2x_cams": []
+    },
+    "obstacles": [
+      {
+        "id": -1,
+        "type": 30,
+        "pos_x": 668.5,
+        "pos_y": 24.93,
+        "pos_z": 0.0,
+        "vel_x": 0.0,
+        "vel_y": 0.0,
+        "vel_z": 0.0,
+        "ori_x": 0.0,
+        "ori_y": 0.0,
+        "ori_z": 90.0,
+        "length": 5.5,
+        "width": 2.5,
+        "height": 1.0,
+        "extra_info": null
+      }
+    ],
+    "traffic_light_groups": [],
+    "scene_status": {
+      "sub_scene_name": "文本导航与规范停车",
+      "used_time": 0.0,
+      "time_limit": 100.0,
+      "end_point": null
+    }
+  },
+  "last_frame": {
+    "trajectory": [],
+    "pose_gnss": {
+      "pos_x": 637.0,
+      "pos_y": -3.0,
+      "pos_z": -0.04,
+      "vel_x": -0.028,
+      "vel_y": 0.0,
+      "vel_z": -0.188,
+      "ori_x": 0.0,
+      "ori_y": -359.613,
+      "ori_z": 270.0
+    },
+    "main_vehicle": {
+      "id": 16976,
+      "speed": -0.028,
+      "gear": 1,
+      "throttle": 0.0,
+      "brake": 1.0,
+      "steering": 0.0,
+      "length": 4.814,
+      "width": 2.18,
+      "height": 1.908,
+      "left_blinker_on": false,
+      "right_blinker_on": false,
+      "hazard_lights_on": false,
+      "brake_lights_on": true,
+      "headlights_on": false
+    },
+    "sensor": {
+      "ego_rgb_cams": [
+        {
+          "id": "0",
+          "position": {
+            "x": 1.67,
+            "y": 0.0,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 0.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "1",
+          "position": {
+            "x": 0.0,
+            "y": -1.09,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 90.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "2",
+          "position": {
+            "x": 0.0,
+            "y": 1.09,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 270.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        },
+        {
+          "id": "3",
+          "position": {
+            "x": -2.17,
+            "y": 0.0,
+            "z": 1.91
+          },
+          "orientation": {
+            "ori_x": 0.0,
+            "ori_y": 0.0,
+            "ori_z": 180.0
+          },
+          "fov": 120.000008,
+          "intrinsic_matrix": [
+            184.752075,
+            0.0,
+            320.0,
+            0.0,
+            138.564056,
+            240.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "image_width": 640,
+          "image_height": 480
+        }
+      ],
+      "v2x_cams": []
+    },
+    "obstacles": [
+      {
+        "id": -1,
+        "type": 30,
+        "pos_x": 668.5,
+        "pos_y": 24.93,
+        "pos_z": 0.0,
+        "vel_x": 0.0,
+        "vel_y": 0.0,
+        "vel_z": 0.0,
+        "ori_x": 0.0,
+        "ori_y": 0.0,
+        "ori_z": 90.0,
+        "length": 5.5,
+        "width": 2.5,
+        "height": 1.0,
+        "extra_info": null
+      }
+    ],
+    "traffic_light_groups": [],
+    "scene_status": {
+      "sub_scene_name": "文本导航与规范停车",
+      "used_time": 0.1353893,
+      "time_limit": 100.0,
+      "end_point": null
+    }
+  }
+}

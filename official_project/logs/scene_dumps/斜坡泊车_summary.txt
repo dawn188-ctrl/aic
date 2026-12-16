@@ -1,0 +1,13 @@
+=== 场景快照: 斜坡泊车 ===
+采集时间: 2026-12-11 17:51:58 | 采样帧数: 3 | 限时: 60.0s | 子关卡数: 1
+自车起点: pos=[-6.35, 35.0, -0.041] ori=[359.99, -359.78, 90.0] yaw=-90.0° 尺寸=[4.81, 2.18, 1.91]
+终点信息: {'x': -10.09, 'y': -2.84, 'z': 3.5, 'dist_2d_m': 38.02, 'ego_lon_lat': [37.84, -3.74], 'dz_m': 3.54}
+起点车道: {'road_id': '3', 'lane_id': '7', 'dist_to_center_m': 0.32, 'lane_width_m': 3.9, 'lane_count_in_road': 2, 'left_lane_id': '-1', 'right_lane_id': '6', 'left_border': 'MIDDLE_LINE', 'right_border': 'DASH_LINE', 'traffic_sign': 'NO_SIGN', 'has_stop_line': False, 'successor_ids': []}
+道路汇总: {'road_count': 4, 'lanes_per_road': [2], 'lane_widths_m': [3.74, 3.75, 3.77, 3.81, 3.9, 4.01, 4.11, 4.27], 'border_types': ['DASH_LINE', 'MIDDLE_LINE', 'SIDE_LINE'], 'stop_line_road_count': 0}
+全局路线: {'count': 42, 'length_m': 40.54, 'z_min': 0.0, 'z_max': 3.74, 'max_uphill_deg': 9.74, 'max_downhill_deg': 0.0, 'min_curve_radius_m': 3.42, 'start': {'x': -6.35, 'y': 35.0, 'z': 0.0}, 'end': {'x': -10.05, 'y': -2.88, 'z': 3.74}}
+实时轨迹: {'count': 20, 'length_m': 18.96, 'z_min': 0.0, 'z_max': 0.67, 'max_uphill_deg': 9.37, 'max_downhill_deg': 0.0, 'min_curve_radius_m': 111.68, 'start': {'x': -6.35, 'y': 35.0, 'z': 0.0}, 'end': {'x': -6.56, 'y': 16.04, 'z': 0.67}}
+障碍物数: 3 (按距离近->远):
+  - [CAR             ] id=-426240 lon/lat=[31.21, -3.43] v=0.0m/s disp=0.0m size=[4.0, 1.81, 1.53] extra=None
+  - [PARKING_SLOT    ] id=-1 lon/lat=[37.84, -3.74] v=0.0m/s disp=0.0m size=[5.5, 2.5, 1.0] extra=None
+  - [CAR             ] id=-428234 lon/lat=[43.97, -3.43] v=0.0m/s disp=0.0m size=[4.0, 1.69, 1.49] extra=None
+摄像头: [{'id': '0', 'size': [640, 480], 'fov': 60.0}]

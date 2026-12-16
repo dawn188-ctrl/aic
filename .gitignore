@@ -52,3 +52,9 @@ desktop.ini
 .venv312/
 !official_project/models/vla_det.onnx
 !official_project/models/yolox_nano.onnx
+# ---- 各场景静态地图数据白名单 ----
+!official_project/logs/
+!official_project/logs/scene_dumps/
+!official_project/logs/scene_dumps/**
+!official_project/logs/logistics_dumps/
+!official_project/logs/logistics_dumps/**
